@@ -2,6 +2,9 @@ import 'package:get_it/get_it.dart';
 import 'package:healthmate_vku/core/database/app_database.dart';
 import 'package:healthmate_vku/core/network/connectivity_service.dart';
 import 'package:healthmate_vku/core/theme/theme_cubit.dart';
+import 'package:healthmate_vku/features/ai_coach/data/repositories/ai_coach_repository_impl.dart';
+import 'package:healthmate_vku/features/ai_coach/domain/repositories/ai_coach_repository.dart';
+import 'package:healthmate_vku/features/ai_coach/presentation/cubit/ai_coach_cubit.dart';
 import 'package:healthmate_vku/features/auth/data/datasources/auth_local_datasource.dart';
 import 'package:healthmate_vku/features/auth/data/datasources/auth_remote_datasource.dart';
 import 'package:healthmate_vku/features/auth/data/repositories/auth_repository_impl.dart';
@@ -13,6 +16,12 @@ import 'package:healthmate_vku/features/health_tracking/data/repositories/health
 import 'package:healthmate_vku/features/health_tracking/domain/repositories/health_repository.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_usecases.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/mlkit_food_scanner_service.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/nutrition_local_datasource.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/open_food_facts_datasource.dart';
+import 'package:healthmate_vku/features/nutrition/data/repositories/nutrition_repository_impl.dart';
+import 'package:healthmate_vku/features/nutrition/domain/repositories/nutrition_repository.dart';
+import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -42,6 +51,8 @@ Future<void> initDependencies({
     sl.registerSingleton<SupabaseClient>(supabaseOverride);
   }
 
+  final supabase = sl.isRegistered<SupabaseClient>() ? sl<SupabaseClient>() : null;
+
   // Feature: Auth & Onboarding
   sl
     ..registerLazySingleton<AuthLocalDataSource>(
@@ -51,9 +62,7 @@ Future<void> initDependencies({
       ),
     )
     ..registerLazySingleton<AuthRemoteDataSource>(
-      () => AuthRemoteDataSourceImpl(
-        sl.isRegistered<SupabaseClient>() ? sl<SupabaseClient>() : null,
-      ),
+      () => AuthRemoteDataSourceImpl(supabase),
     )
     ..registerLazySingleton<AuthRepository>(
       () => AuthRepositoryImpl(
@@ -104,6 +113,47 @@ Future<void> initDependencies({
         addSleepLog: sl<AddSleepLogUseCase>(),
         addWeightLog: sl<AddWeightLogUseCase>(),
         addWorkoutLog: sl<AddWorkoutLogUseCase>(),
+      ),
+    );
+
+  // Feature: Nutrition & On-Device ML Kit Scanner
+  sl
+    ..registerLazySingleton<NutritionLocalDataSource>(
+      () => NutritionLocalDataSource(sl<AppDatabase>()),
+    )
+    ..registerLazySingleton<OpenFoodFactsDataSource>(
+      () => OpenFoodFactsDataSource(),
+    )
+    ..registerLazySingleton<MlKitFoodScannerService>(
+      () => MlKitFoodScannerService(),
+    )
+    ..registerLazySingleton<NutritionRepository>(
+      () => NutritionRepositoryImpl(
+        localDataSource: sl<NutritionLocalDataSource>(),
+        openFoodFacts: sl<OpenFoodFactsDataSource>(),
+        uuid: sl<Uuid>(),
+      ),
+    )
+    ..registerFactory<NutritionCubit>(
+      () => NutritionCubit(
+        repository: sl<NutritionRepository>(),
+        scanner: sl<MlKitFoodScannerService>(),
+      ),
+    );
+
+  // Feature: AI Health Coach (Gemini Edge Function + On-Device Fallback)
+  sl
+    ..registerLazySingleton<AiCoachRepository>(
+      () => AiCoachRepositoryImpl(
+        connectivity: sl<ConnectivityService>(),
+        uuid: sl<Uuid>(),
+        supabaseClient: supabase,
+      ),
+    )
+    ..registerFactory<AiCoachCubit>(
+      () => AiCoachCubit(
+        repository: sl<AiCoachRepository>(),
+        uuid: sl<Uuid>(),
       ),
     );
 }

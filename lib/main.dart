@@ -6,9 +6,13 @@ import 'package:healthmate_vku/core/di/service_locator.dart';
 import 'package:healthmate_vku/core/router/app_router.dart';
 import 'package:healthmate_vku/core/theme/app_theme.dart';
 import 'package:healthmate_vku/core/theme/theme_cubit.dart';
+import 'package:healthmate_vku/features/ai_coach/presentation/cubit/ai_coach_cubit.dart';
+import 'package:healthmate_vku/features/ai_coach/presentation/pages/ai_coach_page.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/app_shell_page.dart';
+import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
+import 'package:healthmate_vku/features/nutrition/presentation/pages/nutrition_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
@@ -46,7 +50,10 @@ class _HealthMateAppState extends State<HealthMateApp> {
     _authCubit = sl<AuthCubit>()..checkSession();
     _router = createAppRouter(
       authCubit: _authCubit,
-      homeBuilder: () => const AppShellPage(),
+      homeBuilder: () => const AppShellPage(
+        nutritionTab: NutritionPage(),
+        aiCoachTab: AiCoachPage(),
+      ),
     );
   }
 
@@ -63,6 +70,8 @@ class _HealthMateAppState extends State<HealthMateApp> {
         BlocProvider<ThemeCubit>(create: (_) => sl<ThemeCubit>()),
         BlocProvider<AuthCubit>.value(value: _authCubit),
         BlocProvider<HealthCubit>(create: (_) => sl<HealthCubit>()),
+        BlocProvider<NutritionCubit>(create: (_) => sl<NutritionCubit>()),
+        BlocProvider<AiCoachCubit>(create: (_) => sl<AiCoachCubit>()),
       ],
       child: BlocBuilder<ThemeCubit, ThemeMode>(
         builder: (context, themeMode) {

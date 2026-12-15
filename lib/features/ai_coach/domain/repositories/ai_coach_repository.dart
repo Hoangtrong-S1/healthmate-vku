@@ -1,0 +1,10 @@
+import 'package:dartz/dartz.dart';
+import 'package:healthmate_vku/core/error/failures.dart';
+import 'package:healthmate_vku/features/ai_coach/domain/entities/coach_message.dart';
+
+abstract class AiCoachRepository {
+  Future<Either<Failure, CoachMessage>> askCoach({
+    required String prompt,
+    required HealthSnapshot snapshot,
+  });
+}
