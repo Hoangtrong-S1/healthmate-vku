@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:healthmate_vku/core/config/app_config.dart';
 import 'package:healthmate_vku/core/di/service_locator.dart';
 import 'package:healthmate_vku/core/router/app_router.dart';
+import 'package:healthmate_vku/core/sync/sync_cubit.dart';
+import 'package:healthmate_vku/core/sync/sync_status_card.dart';
 import 'package:healthmate_vku/core/theme/app_theme.dart';
 import 'package:healthmate_vku/core/theme/theme_cubit.dart';
 import 'package:healthmate_vku/features/ai_coach/presentation/cubit/ai_coach_cubit.dart';
@@ -42,17 +44,20 @@ class HealthMateApp extends StatefulWidget {
 
 class _HealthMateAppState extends State<HealthMateApp> {
   late final AuthCubit _authCubit;
+  late final SyncCubit _syncCubit;
   late final GoRouter _router;
 
   @override
   void initState() {
     super.initState();
     _authCubit = sl<AuthCubit>()..checkSession();
+    _syncCubit = sl<SyncCubit>()..init();
     _router = createAppRouter(
       authCubit: _authCubit,
       homeBuilder: () => const AppShellPage(
         nutritionTab: NutritionPage(),
         aiCoachTab: AiCoachPage(),
+        syncSection: SyncStatusCard(),
       ),
     );
   }
@@ -69,6 +74,7 @@ class _HealthMateAppState extends State<HealthMateApp> {
       providers: [
         BlocProvider<ThemeCubit>(create: (_) => sl<ThemeCubit>()),
         BlocProvider<AuthCubit>.value(value: _authCubit),
+        BlocProvider<SyncCubit>.value(value: _syncCubit),
         BlocProvider<HealthCubit>(create: (_) => sl<HealthCubit>()),
         BlocProvider<NutritionCubit>(create: (_) => sl<NutritionCubit>()),
         BlocProvider<AiCoachCubit>(create: (_) => sl<AiCoachCubit>()),

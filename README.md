@@ -31,10 +31,10 @@
 
 ## 3. Lộ trình 4 Cột mốc (Milestones)
 
-- [ ] **M1 (10%):** Đề xuất đề tài, Yêu cầu nghiệp vụ & Figma Interactive Prototype (5–8 luồng chính)
-- [ ] **M2 (15%):** Kiến trúc Clean Architecture 3 lớp, CSDL Supabase (RLS) & Core Features
-- [ ] **M3 (15%):** Tích hợp AI (ML Kit + Gemini), Offline Sync Engine & Automated Tests
-- [ ] **M4 (60%):** Hoàn thiện sản phẩm, Release APK, Video Demo (2–5 phút) & Slide bảo vệ
+- [x] **M1 (10%):** Đề xuất đề tài, Yêu cầu nghiệp vụ (`docs/M1_PROPOSAL_AND_SPEC.md`) & chuẩn bị khung Figma Prototype
+- [x] **M2 (15%):** Kiến trúc Clean Architecture 3 lớp, CSDL Supabase (RLS) & Core Features (Auth, Onboarding, Dashboard, Nước/Ngủ/Cân nặng/Tập luyện, Biểu đồ 7 ngày)
+- [x] **M3 (15%):** Tích hợp AI (Google ML Kit Barcode/OCR + Gemini Edge Function), Offline Sync Engine (SQLite ↔ Supabase) & Automated Tests + CI
+- [ ] **M4 (60%):** Hoàn thiện UI/Figma, Release APK, Video Demo (2–5 phút) & Slide bảo vệ
 
 ---
 
@@ -80,10 +80,21 @@ healthmate-vku/
 
 ---
 
-## 6. Hướng dẫn cài đặt (sẽ cập nhật khi khởi tạo Flutter project ở M2)
+## 6. Hướng dẫn cài đặt & Kiểm thử
 
 ```bash
-cp .env.example .env
+git clone https://github.com/Hoangtrong-S1/healthmate-vku.git
+cd healthmate-vku
+cp .env.example .env   # (Tùy chọn: điền SUPABASE_URL & SUPABASE_ANON_KEY; không có vẫn chạy được Chế độ Offline)
 flutter pub get
+flutter analyze
+flutter test
 flutter run
+```
+
+### Triển khai Backend Supabase (tùy chọn để bật đồng bộ Cloud & Gemini AI)
+```bash
+supabase db push
+supabase secrets set GEMINI_API_KEY=<your_gemini_api_key>
+supabase functions deploy health-coach
 ```

@@ -1,6 +1,8 @@
 import 'package:get_it/get_it.dart';
 import 'package:healthmate_vku/core/database/app_database.dart';
 import 'package:healthmate_vku/core/network/connectivity_service.dart';
+import 'package:healthmate_vku/core/sync/offline_sync_engine.dart';
+import 'package:healthmate_vku/core/sync/sync_cubit.dart';
 import 'package:healthmate_vku/core/theme/theme_cubit.dart';
 import 'package:healthmate_vku/features/ai_coach/data/repositories/ai_coach_repository_impl.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/repositories/ai_coach_repository.dart';
@@ -52,6 +54,20 @@ Future<void> initDependencies({
   }
 
   final supabase = sl.isRegistered<SupabaseClient>() ? sl<SupabaseClient>() : null;
+
+  // Core: Offline Sync Engine
+  sl
+    ..registerLazySingleton<SyncTransport>(() => SupabaseSyncTransport(supabase))
+    ..registerLazySingleton<OfflineSyncEngine>(
+      () => OfflineSyncEngine(
+        database: sl<AppDatabase>(),
+        connectivity: sl<ConnectivityService>(),
+        transport: sl<SyncTransport>(),
+      ),
+    )
+    ..registerLazySingleton<SyncCubit>(
+      () => SyncCubit(sl<OfflineSyncEngine>()),
+    );
 
   // Feature: Auth & Onboarding
   sl
