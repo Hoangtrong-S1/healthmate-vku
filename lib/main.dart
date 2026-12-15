@@ -7,6 +7,8 @@ import 'package:healthmate_vku/core/router/app_router.dart';
 import 'package:healthmate_vku/core/theme/app_theme.dart';
 import 'package:healthmate_vku/core/theme/theme_cubit.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/pages/app_shell_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
@@ -44,7 +46,7 @@ class _HealthMateAppState extends State<HealthMateApp> {
     _authCubit = sl<AuthCubit>()..checkSession();
     _router = createAppRouter(
       authCubit: _authCubit,
-      homeBuilder: () => const _TemporaryHomePlaceholder(),
+      homeBuilder: () => const AppShellPage(),
     );
   }
 
@@ -60,6 +62,7 @@ class _HealthMateAppState extends State<HealthMateApp> {
       providers: [
         BlocProvider<ThemeCubit>(create: (_) => sl<ThemeCubit>()),
         BlocProvider<AuthCubit>.value(value: _authCubit),
+        BlocProvider<HealthCubit>(create: (_) => sl<HealthCubit>()),
       ],
       child: BlocBuilder<ThemeCubit, ThemeMode>(
         builder: (context, themeMode) {
@@ -72,29 +75,6 @@ class _HealthMateAppState extends State<HealthMateApp> {
             routerConfig: _router,
           );
         },
-      ),
-    );
-  }
-}
-
-class _TemporaryHomePlaceholder extends StatelessWidget {
-  const _TemporaryHomePlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    final profile = context.watch<AuthCubit>().currentProfile;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Xin chào, ${profile?.fullName ?? "HealthMate"}'),
-        actions: [
-          IconButton(
-            onPressed: () => context.read<AuthCubit>().signOut(),
-            icon: const Icon(Icons.logout),
-          ),
-        ],
-      ),
-      body: const Center(
-        child: Text('Auth & Onboarding ready. Dashboard coming in Block 3.'),
       ),
     );
   }
