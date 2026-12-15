@@ -2,7 +2,7 @@
 
 > **Học phần:** Phát triển ứng dụng di động đa nền tảng (Cross-Platform Mobile App Development)  
 > **Trường:** Đại học Công nghệ Thông tin và Truyền thông Việt - Hàn (VKU) — Khoa Khoa học Máy tính  
-> **Tech Stack:** Flutter (Dart) · Supabase (PostgreSQL + RLS + Edge Functions) · Drift (Offline Sync) · Google ML Kit & Gemini AI
+> **Tech Stack:** Flutter (Dart) · Supabase (PostgreSQL + RLS + Edge Functions) · SQLite (`sqflite` Offline Sync) · Google ML Kit & Gemini AI
 
 ---
 
@@ -14,7 +14,7 @@
 * **Trí tuệ nhân tạo (AI):**
   * **On-Device AI (Google ML Kit):** Quét mã vạch sản phẩm & OCR đọc nhãn dinh dưỡng trực tiếp trên thiết bị.
   * **AI Health Coach (Gemini API qua Supabase Edge Function):** Tư vấn dinh dưỡng và phân tích xu hướng dựa trên dữ liệu cá nhân.
-* **Offline-First Sync:** Ghi dữ liệu cục bộ vào SQLite (Drift) khi mất mạng và tự động đồng bộ lên Supabase khi có kết nối.
+* **Offline-First Sync:** Ghi dữ liệu cục bộ vào SQLite (`sqflite`) khi mất mạng và tự động đồng bộ lên Supabase khi có kết nối.
 * **Thống kê & Kiểm thử:** Biểu đồ xu hướng 7/30 ngày, Light/Dark theme, cùng bộ Unit & Widget Tests tự động.
 
 ---
@@ -85,6 +85,5 @@ healthmate-vku/
 ```bash
 cp .env.example .env
 flutter pub get
-dart run build_runner build --delete-conflicting-outputs
 flutter run
 ```
