@@ -18,12 +18,23 @@ class AppShellPage extends StatefulWidget {
   final Widget? aiCoachTab;
   final Widget? syncSection;
 
+  /// Allows descendant tab pages (e.g. AI Coach action buttons) to switch tabs.
+  static void jumpToTab(BuildContext context, int index) {
+    final state = context.findAncestorStateOfType<_AppShellPageState>();
+    state?.setTab(index);
+  }
+
   @override
   State<AppShellPage> createState() => _AppShellPageState();
 }
 
 class _AppShellPageState extends State<AppShellPage> {
   int _index = 0;
+
+  void setTab(int index) {
+    if (index < 0 || index >= _titles.length) return;
+    setState(() => _index = index);
+  }
 
   @override
   void initState() {

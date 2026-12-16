@@ -6,5 +6,7 @@ abstract class AiCoachRepository {
   Future<Either<Failure, CoachMessage>> askCoach({
     required String prompt,
     required HealthSnapshot snapshot,
+    CoachMode mode = CoachMode.general,
+    List<CoachMessage> history = const [],
   });
 }

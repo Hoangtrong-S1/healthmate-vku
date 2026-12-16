@@ -179,6 +179,7 @@ Future<void> initDependencies({
       () => AiCoachCubit(
         repository: sl<AiCoachRepository>(),
         uuid: sl<Uuid>(),
+        prefs: sl<SharedPreferences>(),
       ),
     );
 }

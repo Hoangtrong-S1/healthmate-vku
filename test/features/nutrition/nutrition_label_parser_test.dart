@@ -77,6 +77,7 @@ void main() {
     expect(res.isRight(), isTrue);
     final msg = res.getOrElse(() => throw StateError('expected reply'));
     expect(msg.provider, 'on_device');
-    expect(msg.text, contains('1000 ml'));
+    expect(msg.text, contains('1200/2200 ml'));
+    expect(msg.text, contains('bù mồ hôi'));
   });
 }

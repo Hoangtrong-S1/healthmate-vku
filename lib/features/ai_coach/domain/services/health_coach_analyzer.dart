@@ -1,0 +1,886 @@
+import 'package:healthmate_vku/features/ai_coach/domain/entities/coach_message.dart';
+import 'package:healthmate_vku/features/ai_coach/domain/services/health_score_engine.dart';
+import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
+import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
+import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
+
+class CoachReplyDraft {
+  const CoachReplyDraft({
+    required this.title,
+    required this.text,
+    this.metrics = const [],
+    this.actions = const [],
+    this.followUps = const [],
+  });
+
+  final String title;
+  final String text;
+  final List<CoachMetricChip> metrics;
+  final List<CoachAction> actions;
+  final List<String> followUps;
+}
+
+/// Deep grounded On-Device Health, Nutrition & Gym Expert Analyzer.
+/// Works 100% offline with diacritic-insensitive intent routing and real
+/// catalog-backed recommendations (Vietnamese foods & Gym split templates).
+class HealthCoachAnalyzer {
+  const HealthCoachAnalyzer._();
+
+  static CoachReplyDraft analyze({
+    required String prompt,
+    required HealthSnapshot snapshot,
+    required CoachMode mode,
+  }) {
+    final norm = _normalize(prompt);
+    final score = HealthScoreEngine.evaluate(snapshot);
+
+    // 0. Medical safety guardrail
+    if (_matchesAny(norm, const [
+      'thuoc',
+      'dau tim',
+      'kho tho',
+      'benh ly',
+      'chan doan',
+      'ke don',
+      'sot cao',
+      'ngat',
+      'ung thu',
+      'tieu duong',
+    ])) {
+      return const CoachReplyDraft(
+        title: 'Lưu ý an toàn y khoa',
+        text:
+            'Mình là **HealthMate Coach** hỗ trợ thói quen sống, dinh dưỡng và tập luyện — **không thể chẩn đoán bệnh hay kê đơn thuốc** thay bác sĩ.\n\n'
+            '• Nếu bạn có dấu hiệu bất thường (đau ngực, khó thở, sốt cao, chấn thương nặng), hãy đi khám cơ sở y tế ngay.\n'
+            '• Khi sức khỏe ổn định, mình luôn sẵn sàng giúp bạn xây lại lịch ngủ, ăn uống và phục hồi an toàn nhé.',
+        followUps: [
+          'Chấm điểm sức khỏe hôm nay',
+          'Đánh giá giấc ngủ & mức độ sẵn sàng',
+        ],
+      );
+    }
+
+    // 1. Pre / Post workout nutrition
+    if (_matchesAny(norm, const [
+      'truoc tap',
+      'sau tap',
+      'truoc va sau',
+      'pre workout',
+      'post workout',
+      'an gi truoc',
+    ])) {
+      return _buildWorkoutNutrition(snapshot);
+    }
+
+    // 2. DOMS / muscle soreness / recovery / stretching
+    if (_matchesAny(norm, const [
+      'dau moi',
+      'nhuc co',
+      'doms',
+      'gian co',
+      'cang co',
+      'phuc hoi co',
+      'chan thuong nhe',
+    ])) {
+      return _buildSorenessAndRecovery(snapshot, score);
+    }
+
+    // 3. Progressive overload / PR / gym volume
+    if (_matchesAny(norm, const [
+      'progressive',
+      'tang ta',
+      'pr',
+      'ky luc',
+      'volume',
+      'tien do ta',
+      '1rm',
+    ])) {
+      return _buildOverloadAndPrAdvice(snapshot, score);
+    }
+
+    // 4. What gym workout to do today / split / routine
+    if (_matchesAny(norm, const [
+      'tap buoi',
+      'tap gym',
+      'tap gi',
+      'lich tap',
+      'giao an',
+      'nhom co',
+      'ppl',
+      'push',
+      'pull',
+      'leg',
+      'gym',
+      'workout',
+    ])) {
+      return _buildGymWorkoutRecommendation(snapshot, score);
+    }
+
+    // 5. Protein & Macro check
+    if (_matchesAny(norm, const [
+      'dam',
+      'protein',
+      'macro',
+      'carb',
+      'tinh bot',
+      'chat beo',
+      'gia re',
+      'sinh vien',
+    ])) {
+      return _buildMacroAndProteinAdvice(snapshot);
+    }
+
+    // 6. Cutting / Bulking / Weight roadmap
+    if (_matchesAny(norm, const [
+      'giam mo',
+      'giam can',
+      'tang co',
+      'tang can',
+      'lo trinh',
+      'cutting',
+      'bulking',
+      'bmi',
+      'tdee',
+    ])) {
+      return _buildBodyGoalRoadmap(snapshot);
+    }
+
+    // 7. Meal recommendation / calorie budget / over calories
+    if (_matchesAny(norm, const [
+      'bua',
+      'an gi',
+      'thuc don',
+      'calo',
+      'vuot calo',
+      'dinh duong',
+      'mon an',
+      'bua toi',
+      'bua trua',
+      'bua sang',
+    ])) {
+      return _buildMealRecommendation(snapshot, norm);
+    }
+
+    // 8. 7-day trend analysis
+    if (_matchesAny(norm, const [
+      '7 ngay',
+      'xu huong',
+      'tuan qua',
+      'tuan nay',
+      'thong ke',
+      'trung binh',
+    ])) {
+      return _buildWeeklyTrendAnalysis(snapshot, score);
+    }
+
+    // 9. Water / Hydration
+    if (_matchesAny(norm, const ['nuoc', 'water', 'khat', 'uong'])) {
+      return _buildWaterAdvice(snapshot);
+    }
+
+    // 10. Sleep & Readiness
+    if (_matchesAny(norm, const [
+      'ngu',
+      'sleep',
+      'san sang',
+      'readiness',
+      'met',
+      'buon ngu',
+      'thuc khuya',
+    ])) {
+      return _buildSleepReadinessAdvice(snapshot, score);
+    }
+
+    // 11. Mode-aware fallback or Holistic Health Score analysis
+    if (mode == CoachMode.gym) {
+      return _buildGymWorkoutRecommendation(snapshot, score);
+    }
+    if (mode == CoachMode.nutrition) {
+      return _buildMealRecommendation(snapshot, norm);
+    }
+    if (mode == CoachMode.recovery) {
+      return _buildSleepReadinessAdvice(snapshot, score);
+    }
+    return _buildHolisticScoreReport(snapshot, score);
+  }
+
+  /// Builds lightweight smart actions to accompany a Gemini Cloud reply.
+  static ({
+    List<CoachMetricChip> metrics,
+    List<CoachAction> actions,
+    List<String> followUps,
+  }) inferSupplements({
+    required String prompt,
+    required HealthSnapshot snapshot,
+    required CoachMode mode,
+  }) {
+    final draft = analyze(prompt: prompt, snapshot: snapshot, mode: mode);
+    return (
+      metrics: draft.metrics,
+      actions: draft.actions,
+      followUps: draft.followUps,
+    );
+  }
+
+  static CoachReplyDraft _buildHolisticScoreReport(
+    HealthSnapshot s,
+    HealthScoreReport r,
+  ) {
+    final waterLeft = (s.waterGoalMl - s.waterMl).clamp(0, s.waterGoalMl);
+    final kcalLeft = s.calorieGoal - s.caloriesIntake;
+    final proteinLeft = (s.proteinGoalG - s.proteinG).round();
+
+    final lines = <String>[
+      'Chào **${s.fullName}**, điểm sức khỏe hôm nay của bạn đạt **${r.totalScore}/100** (${r.readinessLabel}):',
+      '• **Nước uống (${r.waterScore}/25):** ${s.waterMl}/${s.waterGoalMl} ml${waterLeft > 0 ? " — còn thiếu $waterLeft ml." : " — đã đạt mục tiêu!"}',
+      '• **Giấc ngủ (${r.sleepScore}/25):** ${s.sleepHours.toStringAsFixed(1)}/${s.sleepGoalHours.toStringAsFixed(1)} giờ.',
+      '• **Dinh dưỡng (${r.nutritionScore}/25):** ${s.caloriesIntake}/${s.calorieGoal} kcal · Đạm ${s.proteinG.round()}/${s.proteinGoalG}g${kcalLeft > 0 ? " (còn $kcalLeft kcal)" : " (vượt ${kcalLeft.abs()} kcal)"}.',
+      '• **Tập luyện (${r.workoutScore}/25):** ${s.workoutMinutes} phút hôm nay · ${s.weeklyWorkoutsCount} buổi tuần này.',
+      '',
+      '**Ưu tiên ngay lúc này:** ${r.topAlert}',
+    ];
+
+    final actions = <CoachAction>[];
+    if (waterLeft > 0) {
+      actions.add(
+        const CoachAction(
+          type: CoachActionType.addWater,
+          label: '+250 ml nước ngay',
+          payload: '250',
+        ),
+      );
+    }
+    if (proteinLeft >= 25 && kcalLeft >= 200) {
+      final pick = _pickBestFood(kcalBudget: kcalLeft, highProtein: true);
+      if (pick != null) {
+        actions.add(
+          CoachAction(
+            type: CoachActionType.addFood,
+            label: 'Thêm ${pick.name}',
+            payload: pick.id,
+          ),
+        );
+      }
+    }
+    if (s.workoutMinutes == 0) {
+      final tmpl = _templateById(r.recommendedTemplateId);
+      actions.add(
+        CoachAction(
+          type: CoachActionType.startGymTemplate,
+          label: 'Tập ${tmpl.splitTag}: ${tmpl.title.split('—').first.trim()}',
+          payload: tmpl.id,
+        ),
+      );
+    }
+
+    return CoachReplyDraft(
+      title: 'Báo cáo Sức khỏe · ${r.totalScore}/100 điểm',
+      text: lines.join('\n'),
+      metrics: [
+        CoachMetricChip(
+          label: 'Điểm hôm nay',
+          value: '${r.totalScore}/100',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Sẵn sàng', value: r.readinessLabel),
+        CoachMetricChip(label: 'BMI', value: s.bmi.toStringAsFixed(1)),
+      ],
+      actions: actions.take(2).toList(),
+      followUps: const [
+        'Hôm nay tôi nên tập buổi Gym nào?',
+        'Gợi ý bữa ăn tiếp theo hợp Calo',
+        'Xu hướng 7 ngày qua của tôi',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildGymWorkoutRecommendation(
+    HealthSnapshot s,
+    HealthScoreReport r,
+  ) {
+    final tmpl = _templateById(r.recommendedTemplateId);
+    final exNames = tmpl.exerciseIds
+        .take(4)
+        .map((id) => WorkoutCatalog.byId(id).name.split('(').first.trim())
+        .join(' · ');
+
+    final underText = s.undertrainedMuscles.isEmpty
+        ? 'Các nhóm cơ tuần này đang phân bổ khá đều'
+        : 'Nhóm cơ ít tập tuần này: **${s.undertrainedMuscles.take(3).join(', ')}**';
+
+    final intensityNote = switch (r.readinessLevel) {
+      'recover' =>
+        '⚠️ Giấc ngủ hiện thấp (${s.sleepHours.toStringAsFixed(1)}h): nên giảm 10–15% tạ, tập kỹ thuật chuẩn (RPE 7) và kéo giãn cuối buổi.',
+      'high' =>
+        '🔥 Mức sẵn sàng cao! Bạn có thể đẩy set chính gần ngưỡng RPE 8.5–9 và thử tăng **+2.5 kg** ở bài Compound đầu buổi.',
+      _ =>
+        '💪 Mức sẵn sàng ổn định: bám sát mức tạ buổi trước trong cột **Lần trước** và cố gắng thêm **+1–2 rep** ở 2 hiệp cuối.',
+    };
+
+    return CoachReplyDraft(
+      title: 'Giáo án Gym gợi ý hôm nay',
+      text: '$underText.\n\n'
+          '👉 Gợi ý tối ưu: **${tmpl.title}** (${tmpl.exerciseIds.length} bài)\n'
+          '• Bài chính: $exNames\n'
+          '• $intensityNote\n'
+          '• Nghỉ giữa hiệp: **90–120s** cho bài nặng (Squat/Bench/Row), **60s** cho bài cô lập.',
+      metrics: [
+        CoachMetricChip(
+          label: 'Lịch gợi ý',
+          value: tmpl.title.split('—').first.trim(),
+          isHighlight: true,
+        ),
+        CoachMetricChip(
+          label: 'Tuần này',
+          value: '${s.weeklyWorkoutsCount} buổi',
+        ),
+        CoachMetricChip(
+          label: 'Sẵn sàng',
+          value: r.readinessLabel,
+        ),
+      ],
+      actions: [
+        CoachAction(
+          type: CoachActionType.startGymTemplate,
+          label: 'Bắt đầu ${tmpl.title.split('—').first.trim()} ngay',
+          payload: tmpl.id,
+        ),
+        const CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Mở Tab Tập luyện',
+          payload: '2',
+        ),
+      ],
+      followUps: const [
+        'Ăn gì trước và sau buổi tập Gym?',
+        'Phân tích tiến độ tạ & PR của tôi',
+        'Đau mỏi cơ sau tập Gym nên làm gì?',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildOverloadAndPrAdvice(
+    HealthSnapshot s,
+    HealthScoreReport r,
+  ) {
+    final volStr = s.weeklyGymVolumeKg >= 1000
+        ? '${(s.weeklyGymVolumeKg / 1000).toStringAsFixed(1)} tấn'
+        : '${s.weeklyGymVolumeKg.round()} kg';
+    final prLine = s.bestPrSummary != null
+        ? '• **Kỷ lục nổi bật (1RM ước tính):** ${s.bestPrSummary}'
+        : '• Bạn chưa có lịch sử set tạ Gym — hãy hoàn thành 1 buổi trong tab **Gym** để app tự tính 1RM & PR nhé!';
+
+    return CoachReplyDraft(
+      title: 'Chiến lược Progressive Overload & PR',
+      text: 'Tổng khối lượng tạ (Volume) gần đây: **$volStr** (${s.weeklyWorkoutsCount} buổi/tuần).\n'
+          '$prLine\n\n'
+          '**Quy tắc tăng tiến an toàn (Double Progression):**\n'
+          '1. Chọn khung rep mục tiêu (ví dụ **8–12 rep**).\n'
+          '2. Khi bạn hoàn thành đủ **12 rep** ở tất cả set chính với form chuẩn → buổi sau tăng **+2.5 kg** (tay/vai) hoặc **+5 kg** (Squat/Deadlift) và quay lại 8 rep.\n'
+          '3. Sau 6–8 tuần tập nặng liên tục, dành 1 tuần **Deload** (giảm 30% tạ) để khớp & hệ thần kinh hồi phục.',
+      metrics: [
+        CoachMetricChip(label: 'Volume tuần', value: volStr, isHighlight: true),
+        CoachMetricChip(label: 'Số buổi', value: '${s.weeklyWorkoutsCount}'),
+        CoachMetricChip(label: 'Sẵn sàng', value: r.readinessLabel),
+      ],
+      actions: [
+        CoachAction(
+          type: CoachActionType.startGymTemplate,
+          label: 'Vào buổi tập phá PR',
+          payload: r.recommendedTemplateId,
+        ),
+      ],
+      followUps: const [
+        'Hôm nay tôi nên tập buổi Gym nào?',
+        'Kiểm tra lượng Đạm & Macro hôm nay',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildMealRecommendation(
+    HealthSnapshot s,
+    String normPrompt,
+  ) {
+    final kcalLeft = s.calorieGoal - s.caloriesIntake;
+    final proteinLeft = (s.proteinGoalG - s.proteinG).round().clamp(0, 250);
+
+    if (normPrompt.contains('vuot') || kcalLeft <= 50) {
+      final over = kcalLeft.abs();
+      return CoachReplyDraft(
+        title: 'Xử lý khi chạm / vượt mục tiêu Calo',
+        text: kcalLeft <= 0
+            ? 'Hôm nay bạn đã nạp **${s.caloriesIntake}/${s.calorieGoal} kcal** (vượt khoảng **$over kcal**). Đừng nhịn ăn bù khắc nghiệt ngày mai!\n\n'
+                '• **Tối nay:** Nếu đói, chỉ ăn nhẹ rau luộc, dưa leo hoặc 1 hộp sữa chua không đường (~90 kcal) + uống thêm nước.\n'
+                '• **Vận động nhẹ:** Đi bộ nhanh 20–30 phút giúp tiêu hóa tốt hơn và đốt thêm ~120–160 kcal.\n'
+                '• **Ngày mai:** Quay lại đúng ngân sách **${s.calorieGoal} kcal** bình thường.'
+            : 'Bạn chỉ còn khoảng **$kcalLeft kcal** hôm nay — ưu tiên uống nước lọc hoặc trà không đường và ngủ sớm nhé.',
+        metrics: [
+          CoachMetricChip(
+            label: 'Đã nạp',
+            value: '${s.caloriesIntake} kcal',
+            isHighlight: true,
+          ),
+          CoachMetricChip(label: 'Mục tiêu', value: '${s.calorieGoal} kcal'),
+        ],
+        actions: const [
+          CoachAction(
+            type: CoachActionType.addWater,
+            label: '+250 ml nước lọc',
+            payload: '250',
+          ),
+          CoachAction(
+            type: CoachActionType.jumpTab,
+            label: 'Mở Tab Ăn uống',
+            payload: '1',
+          ),
+        ],
+        followUps: const [
+          'Kiểm tra lượng Đạm & Macro hôm nay',
+          'Đánh giá giấc ngủ & mức độ sẵn sàng',
+        ],
+      );
+    }
+
+    // Pick 2 real Vietnamese foods fitting remaining calories & protein need
+    final targetMealKcal = kcalLeft.clamp(220, 700);
+    final highProteinNeed = proteinLeft >= 25;
+    final primary =
+        _pickBestFood(kcalBudget: targetMealKcal, highProtein: highProteinNeed);
+    final secondary = _pickBestFood(
+      kcalBudget: (targetMealKcal * 0.75).round(),
+      highProtein: !highProteinNeed,
+      excludeId: primary?.id,
+    );
+
+    final suggestions = <String>[
+      if (primary != null)
+        '• **${primary.name}** (${primary.servingLabel}): **${primary.calories} kcal** · Đạm ${primary.proteinG.round()}g · Carb ${primary.carbsG.round()}g · Fat ${primary.fatG.round()}g',
+      if (secondary != null)
+        '• **${secondary.name}** (${secondary.servingLabel}): **${secondary.calories} kcal** · Đạm ${secondary.proteinG.round()}g · Carb ${secondary.carbsG.round()}g',
+    ];
+
+    return CoachReplyDraft(
+      title: 'Gợi ý bữa ăn theo Calo còn lại',
+      text: 'Mục tiêu **${s.goalModeLabel}** của bạn còn dư **$kcalLeft kcal** và cần thêm khoảng **${proteinLeft}g đạm** hôm nay.\n\n'
+          '**2 lựa chọn vừa khít từ kho món Việt:**\n'
+          '${suggestions.join('\n')}\n\n'
+          '💡 Mẹo: Ăn rau xanh trước, đạm thứ hai rồi mới đến tinh bột để no lâu và ổn định đường huyết.',
+      metrics: [
+        CoachMetricChip(
+          label: 'Calo còn',
+          value: '$kcalLeft kcal',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Đạm thiếu', value: '${proteinLeft}g'),
+        CoachMetricChip(label: 'Mục tiêu', value: s.goalModeLabel),
+      ],
+      actions: [
+        if (primary != null)
+          CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ Thêm ${primary.name}',
+            payload: primary.id,
+          ),
+        if (secondary != null)
+          CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ Thêm ${secondary.name}',
+            payload: secondary.id,
+          ),
+      ],
+      followUps: const [
+        'Kiểm tra lượng Đạm & Macro hôm nay',
+        'Thực đơn sinh viên đủ đạm giá rẻ',
+        'Ăn gì trước và sau buổi tập Gym?',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildMacroAndProteinAdvice(HealthSnapshot s) {
+    final proteinLeft = (s.proteinGoalG - s.proteinG).round();
+    final carbsLeft = (s.carbsGoalG - s.carbsG).round();
+    final fatLeft = (s.fatGoalG - s.fatG).round();
+    final proteinPerKg =
+        s.weightKg > 0 ? (s.proteinGoalG / s.weightKg).toStringAsFixed(1) : '1.8';
+
+    final budgetFoods = VietnameseFoodCatalog.items
+        .where((f) => f.proteinG >= 14 && f.calories <= 450)
+        .take(3)
+        .toList();
+
+    final foodLines = budgetFoods
+        .map(
+          (f) =>
+              '• **${f.name}**: ${f.proteinG.round()}g đạm / ${f.calories} kcal (${f.servingLabel})',
+        )
+        .join('\n');
+
+    return CoachReplyDraft(
+      title: 'Phân tích Macro & Nguồn Đạm sinh viên',
+      text: 'Tỷ lệ Macro hôm nay của **${s.fullName}** (~$proteinPerKg g đạm/kg cân nặng):\n'
+          '• **Đạm (Protein):** ${s.proteinG.round()}/${s.proteinGoalG}g ${proteinLeft > 0 ? "(còn thiếu ${proteinLeft}g)" : "(đạt chuẩn!)"}\n'
+          '• **Tinh bột (Carbs):** ${s.carbsG.round()}/${s.carbsGoalG}g ${carbsLeft > 0 ? "(còn ${carbsLeft}g)" : "(đủ)"}\n'
+          '• **Chất béo (Fat):** ${s.fatG.round()}/${s.fatGoalG}g ${fatLeft > 0 ? "(còn ${fatLeft}g)" : "(đủ)"}\n\n'
+          '**Top nguồn đạm dễ tìm, tiết kiệm cho sinh viên:**\n$foodLines',
+      metrics: [
+        CoachMetricChip(
+          label: 'Protein',
+          value: '${s.proteinG.round()}/${s.proteinGoalG}g',
+          isHighlight: true,
+        ),
+        CoachMetricChip(
+          label: 'Carbs',
+          value: '${s.carbsG.round()}/${s.carbsGoalG}g',
+        ),
+        CoachMetricChip(
+          label: 'Fat',
+          value: '${s.fatG.round()}/${s.fatGoalG}g',
+        ),
+      ],
+      actions: [
+        if (budgetFoods.isNotEmpty)
+          CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ Thêm ${budgetFoods.first.name}',
+            payload: budgetFoods.first.id,
+          ),
+        const CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Mở Tab Ăn uống',
+          payload: '1',
+        ),
+      ],
+      followUps: const [
+        'Gợi ý bữa ăn tiếp theo hợp Calo',
+        'Lộ trình giảm mỡ / tăng cơ cho tôi',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildWorkoutNutrition(HealthSnapshot s) {
+    final preFood = _foodById('chuoi_chin') ?? VietnameseFoodCatalog.items.first;
+    final postFood =
+        _foodById('uc_ga_luoc') ?? VietnameseFoodCatalog.items.first;
+
+    return CoachReplyDraft(
+      title: 'Dinh dưỡng Trước & Sau buổi tập Gym',
+      text: 'Để tập sung và phục hồi cơ nhanh với cân nặng **${s.weightKg.toStringAsFixed(1)} kg**:\n\n'
+          '• **Trước tập 45–60 phút (Nạp năng lượng nhanh):** 25–40g tinh bột dễ tiêu + ít béo (ví dụ: **1–2 quả chuối chín**, bánh mì trứng hoặc yến mạch).\n'
+          '• **Trong buổi tập:** Uống **500–750 ml nước** chia từng ngụm nhỏ giữa các hiệp nghỉ.\n'
+          '• **Sau tập trong vòng 2 giờ (Xây cơ):** Tối thiểu **25–35g đạm chất lượng cao** + tinh bột (ví dụ: **Cơm ức gà / Thịt nạc / Trứng luộc / Whey**).',
+      metrics: const [
+        CoachMetricChip(label: 'Trước tập', value: '30g Carb'),
+        CoachMetricChip(label: 'Sau tập', value: '30g Đạm', isHighlight: true),
+        CoachMetricChip(label: 'Trong tập', value: '+500 ml nước'),
+      ],
+      actions: [
+        CoachAction(
+          type: CoachActionType.addFood,
+          label: '+ ${preFood.name} (Trước tập)',
+          payload: preFood.id,
+        ),
+        CoachAction(
+          type: CoachActionType.addFood,
+          label: '+ ${postFood.name} (Sau tập)',
+          payload: postFood.id,
+        ),
+      ],
+      followUps: const [
+        'Hôm nay tôi nên tập buổi Gym nào?',
+        'Tôi cần uống thêm bao nhiêu nước?',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildBodyGoalRoadmap(HealthSnapshot s) {
+    final idealMin = (18.5 * (s.heightCm / 100) * (s.heightCm / 100)).round();
+    final idealMax = (22.9 * (s.heightCm / 100) * (s.heightCm / 100)).round();
+    final proteinTarget = (s.weightKg * 1.8).round();
+
+    final String strategy;
+    if (s.bmi >= 23.0) {
+      strategy =
+          '**Chiến lược Giảm mỡ giữ cơ (Cut nhẹ):** Thâm hụt **300–500 kcal/ngày**, giữ đạm cao (**~${proteinTarget}g/ngày**), tập Gym 3–4 buổi + đi bộ 8.000 bước/ngày.';
+    } else if (s.bmi < 18.5) {
+      strategy =
+          '**Chiến lược Tăng cân tăng cơ (Lean Bulk):** Dư nhẹ **+250–350 kcal/ngày**, tập trung bài Compound (Squat/Bench/Row), ngủ đủ **7.5–8h** để tổng hợp cơ.';
+    } else {
+      strategy =
+          '**Chiến lược Body Recomposition (Giữ cân tăng cơ):** Ăn sát mức TDEE (**${s.calorieGoal} kcal**), giữ đạm **${proteinTarget}g/ngày** và tăng tiến tạ đều mỗi 1–2 tuần.';
+    }
+
+    return CoachReplyDraft(
+      title: 'Lộ trình hình thể cá nhân hóa',
+      text: 'Chỉ số hiện tại của **${s.fullName}**: **${s.weightKg.toStringAsFixed(1)} kg** · **${s.heightCm.round()} cm** · **BMI ${s.bmi.toStringAsFixed(1)}** (mức cân đối châu Á: $idealMin–$idealMax kg).\n\n'
+          '$strategy\n'
+          '• **Tốc độ an toàn:** Thay đổi **0.25–0.5 kg/tuần** — đo cân buổi sáng sau khi đi vệ sinh để theo dõi chuẩn nhất.',
+      metrics: [
+        CoachMetricChip(
+          label: 'BMI',
+          value: s.bmi.toStringAsFixed(1),
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Calo/ngày', value: '${s.calorieGoal} kcal'),
+        CoachMetricChip(label: 'Đạm chuẩn', value: '~${proteinTarget}g'),
+      ],
+      actions: const [
+        CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Chỉnh BMR / TDEE',
+          payload: '1',
+        ),
+        CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Chọn giáo án Gym',
+          payload: '2',
+        ),
+      ],
+      followUps: const [
+        'Gợi ý bữa ăn tiếp theo hợp Calo',
+        'Hôm nay tôi nên tập buổi Gym nào?',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildWaterAdvice(HealthSnapshot s) {
+    final extraForWorkout = s.workoutMinutes > 0
+        ? ((s.workoutMinutes / 30) * 350).round()
+        : 0;
+    final adjustedGoal = s.waterGoalMl + extraForWorkout;
+    final left = (adjustedGoal - s.waterMl).clamp(0, adjustedGoal);
+
+    return CoachReplyDraft(
+      title: 'Kế hoạch bù nước hôm nay',
+      text: left == 0
+          ? 'Tuyệt vời **${s.fullName}**! Bạn đã uống **${s.waterMl} ml**, vượt mục tiêu **$adjustedGoal ml** hôm nay. Duy trì nhấp từng ngụm nhỏ cho đến trước giờ ngủ 1 tiếng nhé.'
+          : 'Hôm nay bạn đã uống **${s.waterMl}/${s.waterGoalMl} ml**${extraForWorkout > 0 ? " (cộng thêm ~$extraForWorkout ml bù mồ hôi từ ${s.workoutMinutes} phút tập → tổng nên đạt **$adjustedGoal ml**)" : ""}.\n\n'
+              '• Bạn còn thiếu **$left ml** (~**${(left / 250).ceil()} cốc 250 ml**).\n'
+              '• Chia nhỏ uống 1 cốc mỗi 60–90 phút để cơ thể hấp thụ tốt nhất thay vì uống dồn 1 lần.',
+      metrics: [
+        CoachMetricChip(
+          label: 'Đã uống',
+          value: '${s.waterMl} ml',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Còn thiếu', value: '$left ml'),
+        if (extraForWorkout > 0)
+          CoachMetricChip(label: 'Bù tập', value: '+$extraForWorkout ml'),
+      ],
+      actions: const [
+        CoachAction(
+          type: CoachActionType.addWater,
+          label: 'Ghi nhanh +250 ml',
+          payload: '250',
+        ),
+        CoachAction(
+          type: CoachActionType.addWater,
+          label: 'Ghi nhanh +500 ml',
+          payload: '500',
+        ),
+      ],
+      followUps: const [
+        'Đánh giá giấc ngủ & mức độ sẵn sàng',
+        'Chấm điểm sức khỏe hôm nay',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildSleepReadinessAdvice(
+    HealthSnapshot s,
+    HealthScoreReport r,
+  ) {
+    final diff = s.sleepGoalHours - s.sleepHours;
+    final avgText = s.avgSleep7dHours > 0
+        ? 'Trung bình 7 ngày: **${s.avgSleep7dHours.toStringAsFixed(1)} giờ/đêm**.'
+        : 'Chưa có đủ dữ liệu 7 ngày để tính trung bình.';
+
+    final String detail;
+    if (s.sleepHours == 0) {
+      detail =
+          'Hôm nay bạn chưa ghi nhận giấc ngủ. Hãy ghi giờ ngủ trên trang **Hôm nay** để AI đánh giá chính xác mức phục hồi cơ bắp nhé.';
+    } else if (diff <= 0) {
+      detail =
+          'Tuyệt vời! Bạn đã ngủ **${s.sleepHours.toStringAsFixed(1)} giờ** (đạt mục tiêu ${s.sleepGoalHours.toStringAsFixed(1)}h). Hormone tăng trưởng (GH) phục hồi cơ tối ưu nhất ở giai đoạn ngủ sâu — hãy giữ khung giờ ngủ cố định này!';
+    } else {
+      detail =
+          'Bạn ngủ **${s.sleepHours.toStringAsFixed(1)} giờ** (thiếu **${diff.toStringAsFixed(1)}h** so với mục tiêu). Thiếu ngủ làm giảm sức mạnh tạ tới 10–15% và tăng cảm giác thèm ngọt.\n'
+          '• **Tối nay:** Tắt ánh sáng xanh trước khi ngủ 45 phút, tránh caffeine sau 15h00 và đi ngủ sớm hơn 30 phút.';
+    }
+
+    return CoachReplyDraft(
+      title: 'Phân tích Giấc ngủ & Phục hồi',
+      text: '$detail\n\n• $avgText\n• **Mức độ sẵn sàng hôm nay:** ${r.readinessLabel}.',
+      metrics: [
+        CoachMetricChip(
+          label: 'Giấc ngủ',
+          value: '${s.sleepHours.toStringAsFixed(1)}h',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Sẵn sàng', value: r.readinessLabel),
+        if (s.avgSleep7dHours > 0)
+          CoachMetricChip(
+            label: 'TB 7 ngày',
+            value: '${s.avgSleep7dHours.toStringAsFixed(1)}h',
+          ),
+      ],
+      actions: const [
+        CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Cập nhật giấc ngủ',
+          payload: '0',
+        ),
+      ],
+      followUps: const [
+        'Đau mỏi cơ sau tập Gym nên làm gì?',
+        'Hôm nay tôi nên tập buổi Gym nào?',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildSorenessAndRecovery(
+    HealthSnapshot s,
+    HealthScoreReport r,
+  ) {
+    return CoachReplyDraft(
+      title: 'Phục hồi & Xử lý đau mỏi cơ (DOMS)',
+      text: 'Đau mỏi cơ âm ỉ 24–48 giờ sau buổi tập Gym nặng là phản ứng bình thường khi sợi cơ đang tái tạo khỏe hơn:\n\n'
+          '• **Phục hồi chủ động:** Đi bộ nhẹ 15 phút hoặc giãn cơ tĩnh 8–10 phút giúp tăng tuần hoàn máu thải axit lactic.\n'
+          '• **Bổ sung Đạm + Nước:** Đảm bảo đủ **${s.proteinGoalG}g đạm** và **${s.waterGoalMl} ml nước** hôm nay.\n'
+          '• **Xoay nhóm cơ thông minh:** Nếu ngực/vai đang mỏi, hôm nay chuyển sang nhóm cơ khác (ví dụ **Chân** hoặc **Lưng**) để nhóm cơ cũ nghỉ đủ 48–72 giờ.',
+      metrics: [
+        CoachMetricChip(
+          label: 'Mục tiêu đạm',
+          value: '${s.proteinGoalG}g',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Sẵn sàng', value: r.readinessLabel),
+      ],
+      actions: [
+        const CoachAction(
+          type: CoachActionType.addWater,
+          label: '+250 ml bù nước',
+          payload: '250',
+        ),
+        CoachAction(
+          type: CoachActionType.startGymTemplate,
+          label: 'Đổi sang nhóm cơ khác',
+          payload: r.recommendedTemplateId,
+        ),
+      ],
+      followUps: const [
+        'Đánh giá giấc ngủ & mức độ sẵn sàng',
+        'Kiểm tra lượng Đạm & Macro hôm nay',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildWeeklyTrendAnalysis(
+    HealthSnapshot s,
+    HealthScoreReport r,
+  ) {
+    final waterStatus = s.avgWater7dMl >= s.waterGoalMl * 0.85
+        ? 'Rất ổn định ✅'
+        : 'Cần uống đều hơn ⚠️';
+    final sleepStatus = s.avgSleep7dHours >= s.sleepGoalHours - 0.5
+        ? 'Đạt chuẩn phục hồi ✅'
+        : 'Đang thiếu ngủ nhẹ ⚠️';
+    final volStr = s.weeklyGymVolumeKg >= 1000
+        ? '${(s.weeklyGymVolumeKg / 1000).toStringAsFixed(1)} tấn'
+        : '${s.weeklyGymVolumeKg.round()} kg';
+
+    return CoachReplyDraft(
+      title: 'Tổng kết Xu hướng 7 ngày qua',
+      text: 'Phân tích dữ liệu 7 ngày gần nhất của **${s.fullName}**:\n'
+          '• **Nước TB/ngày:** ${s.avgWater7dMl} ml ($waterStatus)\n'
+          '• **Giấc ngủ TB/đêm:** ${s.avgSleep7dHours.toStringAsFixed(1)} giờ ($sleepStatus)\n'
+          '• **Calo nạp TB/ngày:** ${s.avgCalories7d} kcal (mục tiêu ${s.calorieGoal} kcal)\n'
+          '• **Tần suất tập:** **${s.weeklyWorkoutsCount} buổi/tuần** · Tổng Volume tạ **$volStr**\n'
+          '${s.undertrainedMuscles.isNotEmpty ? "• **Cần bù tuần tới:** ${s.undertrainedMuscles.take(3).join(', ')}" : "• Các nhóm cơ đang được tập rất cân bằng!"}',
+      metrics: [
+        CoachMetricChip(
+          label: 'Tập/tuần',
+          value: '${s.weeklyWorkoutsCount} buổi',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Nước TB', value: '${s.avgWater7dMl} ml'),
+        CoachMetricChip(
+          label: 'Ngủ TB',
+          value: '${s.avgSleep7dHours.toStringAsFixed(1)}h',
+        ),
+      ],
+      actions: const [
+        CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Xem biểu đồ Gym',
+          payload: '2',
+        ),
+        CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Xem biểu đồ Calo',
+          payload: '1',
+        ),
+      ],
+      followUps: const [
+        'Hôm nay tôi nên tập buổi Gym nào?',
+        'Lộ trình giảm mỡ / tăng cơ cho tôi',
+      ],
+    );
+  }
+
+  static GymTemplate _templateById(String id) {
+    for (final t in WorkoutCatalog.defaultGymTemplates) {
+      if (t.id == id) return t;
+    }
+    return WorkoutCatalog.defaultGymTemplates.first;
+  }
+
+  static FoodCatalogItem? _foodById(String id) {
+    for (final f in VietnameseFoodCatalog.items) {
+      if (f.id == id) return f;
+    }
+    return null;
+  }
+
+  static FoodCatalogItem? _pickBestFood({
+    required int kcalBudget,
+    required bool highProtein,
+    String? excludeId,
+  }) {
+    final candidates = VietnameseFoodCatalog.items.where((f) {
+      if (f.id == excludeId) return false;
+      if (f.category == 'Ăn vặt' || f.category == 'Đồ uống & Sữa') return false;
+      return f.calories <= kcalBudget + 80 && f.calories >= 120;
+    }).toList();
+
+    if (candidates.isEmpty) return VietnameseFoodCatalog.items.first;
+    candidates.sort((a, b) {
+      if (highProtein) {
+        final pCmp = b.proteinG.compareTo(a.proteinG);
+        if (pCmp != 0) return pCmp;
+      }
+      return (a.calories - kcalBudget)
+          .abs()
+          .compareTo((b.calories - kcalBudget).abs());
+    });
+    return candidates.first;
+  }
+
+  static bool _matchesAny(String normalized, List<String> keywords) {
+    for (final k in keywords) {
+      if (normalized.contains(k)) return true;
+    }
+    return false;
+  }
+
+  static String _normalize(String input) {
+    const withDiacritics =
+        'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+    const without =
+        'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+    var s = input.toLowerCase();
+    for (var i = 0; i < withDiacritics.length; i++) {
+      s = s.replaceAll(withDiacritics[i], without[i]);
+    }
+    return s;
+  }
+}

@@ -1,4 +1,4 @@
-// HealthMate VKU Capstone — Supabase Edge Function: AI Health Coach (Gemini API)
+// HealthMate VKU Capstone — Supabase Edge Function: AI Health & Fitness Coach Pro (Gemini API)
 // Deploy: supabase functions deploy health-coach
 // Secret: supabase secrets set GEMINI_API_KEY=<your_key>
 
@@ -10,11 +10,27 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const SYSTEM_PROMPT = `Bạn là HealthMate Coach — trợ lý sức khỏe thân thiện dành cho sinh viên.
+const MODE_INSTRUCTIONS: Record<string, string> = {
+  general:
+    "Vai trò: Trợ lý Sức khỏe Toàn diện — cân bằng nước uống, giấc ngủ, dinh dưỡng và tập luyện cho sinh viên.",
+  gym:
+    "Vai trò: Huấn luyện viên Cá nhân (PT Gym) chuyên nghiệp — tư vấn chia lịch PPL/Upper-Lower, Progressive Overload, 1RM, kỹ thuật an toàn và cân bằng nhóm cơ.",
+  nutrition:
+    "Vai trò: Chuyên gia Dinh dưỡng Thể hình — tập trung kiểm soát Calo, Macro (Protein/Carb/Fat) và gợi ý món ăn Việt Nam bình dân, dễ kiếm cho sinh viên.",
+  recovery:
+    "Vai trò: Chuyên gia Giấc ngủ & Phục hồi — tập trung cải thiện chất lượng ngủ, giảm đau mỏi cơ DOMS, giãn cơ và bù nước hợp lý.",
+};
+
+function buildSystemPrompt(mode: string): string {
+  const persona = MODE_INSTRUCTIONS[mode] ?? MODE_INSTRUCTIONS.general;
+  return `Bạn là HealthMate Coach Pro — trợ lý sức khỏe thông minh dành cho sinh viên Việt Nam.
+${persona}
 Quy tắc bắt buộc:
-1. Chỉ trả lời các chủ đề về sức khỏe, dinh dưỡng, giấc ngủ, vận động và thói quen lành mạnh.
-2. Dựa trên số liệu trong healthSnapshot của người dùng; không tự bịa số liệu mới.
-3. Không chẩn đoán bệnh y khoa thay bác sĩ. Trả lời ngắn gọn (tối đa 5 câu hoặc 3 gạch đầu dòng) bằng tiếng Việt rõ ràng.`;
+1. Chỉ trả lời chủ đề sức khỏe, dinh dưỡng, giấc ngủ, gym và thói quen lành mạnh.
+2. Dựa hoàn toàn trên số liệu thật trong healthSnapshot (Calo, Macro, Volume Gym, nhóm cơ thiếu tập, PR, xu hướng 7 ngày); không tự bịa số liệu.
+3. Không chẩn đoán bệnh hay kê đơn thuốc thay bác sĩ.
+4. Trình bày gọn gàng bằng tiếng Việt với **in đậm** cho ý chính và gạch đầu dòng (tối đa 6 dòng), luôn kết thúc bằng 1 hành động cụ thể người dùng có thể làm ngay.`;
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -47,7 +63,9 @@ serve(async (req) => {
 
     const body = await req.json();
     const prompt = String(body?.prompt ?? "").trim().slice(0, 800);
+    const mode = String(body?.mode ?? "general");
     const snapshot = body?.snapshot ?? {};
+    const rawHistory = Array.isArray(body?.history) ? body.history.slice(-6) : [];
 
     if (!prompt) {
       return new Response(
@@ -55,6 +73,23 @@ serve(async (req) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
+
+    const contents = [
+      ...rawHistory
+        .filter((h: Record<string, unknown>) => typeof h?.text === "string" && h.text.trim().length > 0)
+        .map((h: Record<string, unknown>) => ({
+          role: h.role === "model" ? "model" : "user",
+          parts: [{ text: String(h.text).slice(0, 600) }],
+        })),
+      {
+        role: "user",
+        parts: [
+          {
+            text: `Dữ liệu sức khỏe mới nhất (JSON):\n${JSON.stringify(snapshot)}\n\nCâu hỏi: ${prompt}`,
+          },
+        ],
+      },
+    ];
 
     const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
     const endpoint =
@@ -64,18 +99,9 @@ serve(async (req) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text: `Dữ liệu hôm nay của người dùng (JSON):\n${JSON.stringify(snapshot)}\n\nCâu hỏi: ${prompt}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: { temperature: 0.4, maxOutputTokens: 400 },
+        systemInstruction: { parts: [{ text: buildSystemPrompt(mode) }] },
+        contents,
+        generationConfig: { temperature: 0.45, maxOutputTokens: 550 },
       }),
     });
 
@@ -90,10 +116,10 @@ serve(async (req) => {
     const payload = await aiRes.json();
     const reply =
       payload?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ??
-      "Mình chưa phân tích được câu hỏi này, bạn thử hỏi cụ thể hơn về nước uống, giấc ngủ hoặc bữa ăn hôm nay nhé.";
+      "Mình chưa phân tích được câu hỏi này, bạn thử hỏi cụ thể hơn về Gym, dinh dưỡng hoặc giấc ngủ nhé.";
 
     return new Response(
-      JSON.stringify({ reply, provider: "gemini" }),
+      JSON.stringify({ reply, provider: "gemini", mode }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (err) {

@@ -137,9 +137,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Phân tích hôm nay'));
+    await tester.tap(find.text('Chấm điểm sức khỏe hôm nay').first);
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Tổng quan hôm nay cho Trọng VKU'), findsOneWidget);
+    expect(find.textContaining('Báo cáo Sức khỏe'), findsOneWidget);
+    expect(find.text('+250 ml nước ngay'), findsOneWidget);
   });
 }
