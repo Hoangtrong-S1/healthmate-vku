@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
@@ -11,9 +14,17 @@ class MlKitFoodScannerService {
 
   final ImagePicker _picker;
 
+  bool get _isMobileSupported =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
   Future<String?> scanBarcodeFromImage({
     ImageSource source = ImageSource.camera,
   }) async {
+    if (!_isMobileSupported) {
+      throw UnsupportedError(
+        'Quét mã vạch ML Kit chạy trên Android/iOS. Trên Windows hãy dùng "Thêm tay" hoặc chạy trên Android Emulator.',
+      );
+    }
     final file = await _picker.pickImage(source: source, imageQuality: 85);
     if (file == null) return null;
 
@@ -34,6 +45,11 @@ class MlKitFoodScannerService {
   Future<NutritionFacts?> scanNutritionLabel({
     ImageSource source = ImageSource.camera,
   }) async {
+    if (!_isMobileSupported) {
+      throw UnsupportedError(
+        'Quét nhãn OCR ML Kit chạy trên Android/iOS. Trên Windows hãy dùng "Thêm tay" hoặc chạy trên Android Emulator.',
+      );
+    }
     final file = await _picker.pickImage(source: source, imageQuality: 90);
     if (file == null) return null;
 

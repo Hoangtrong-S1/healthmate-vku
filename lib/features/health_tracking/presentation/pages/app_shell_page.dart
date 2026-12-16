@@ -4,7 +4,7 @@ import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart'
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/dashboard_page.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/profile_page.dart';
-import 'package:healthmate_vku/features/health_tracking/presentation/pages/workout_page.dart';
+import 'package:healthmate_vku/features/workout/presentation/pages/workout_hub_page.dart';
 
 class AppShellPage extends StatefulWidget {
   const AppShellPage({
@@ -48,7 +48,7 @@ class _AppShellPageState extends State<AppShellPage> {
       DashboardPage(onJumpToTab: (i) => setState(() => _index = i)),
       widget.nutritionTab ??
           const Center(child: Text('Module Dinh dưỡng & ML Kit (Khối 4)')),
-      const WorkoutPage(),
+      const WorkoutHubPage(),
       widget.aiCoachTab ??
           const Center(child: Text('Module AI Coach (Khối 4)')),
       ProfilePage(syncSection: widget.syncSection),

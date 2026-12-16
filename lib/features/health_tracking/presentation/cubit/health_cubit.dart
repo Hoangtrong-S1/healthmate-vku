@@ -40,6 +40,7 @@ class HealthCubit extends Cubit<HealthState> {
     final sleepLogsRes = await _repository.getRecentSleepLogs(userId);
     final weightLogsRes = await _repository.getRecentWeightLogs(userId);
     final workoutsRes = await _repository.getRecentWorkouts(userId);
+    if (isClosed) return;
 
     summaryRes.fold(
       (failure) =>

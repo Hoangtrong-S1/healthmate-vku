@@ -203,8 +203,10 @@ class ProfilePage extends StatelessWidget {
         ],
       ),
     );
-    waterCtrl.dispose();
-    calCtrl.dispose();
-    sleepCtrl.dispose();
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      waterCtrl.dispose();
+      calCtrl.dispose();
+      sleepCtrl.dispose();
+    });
   }
 }

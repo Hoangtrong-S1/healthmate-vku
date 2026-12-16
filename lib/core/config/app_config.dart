@@ -9,10 +9,12 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 class AppConfig {
   const AppConfig._();
 
-  static String get supabaseUrl => dotenv.env['SUPABASE_URL']?.trim() ?? '';
+  static String get supabaseUrl =>
+      dotenv.isInitialized ? (dotenv.env['SUPABASE_URL']?.trim() ?? '') : '';
 
-  static String get supabaseAnonKey =>
-      dotenv.env['SUPABASE_ANON_KEY']?.trim() ?? '';
+  static String get supabaseAnonKey => dotenv.isInitialized
+      ? (dotenv.env['SUPABASE_ANON_KEY']?.trim() ?? '')
+      : '';
 
   static bool get hasSupabaseCredentials =>
       supabaseUrl.isNotEmpty &&

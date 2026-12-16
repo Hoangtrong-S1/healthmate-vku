@@ -365,11 +365,13 @@ class _NutritionPageState extends State<NutritionPage> {
       ),
     );
 
-    nameCtrl.dispose();
-    kcalCtrl.dispose();
-    proteinCtrl.dispose();
-    carbsCtrl.dispose();
-    fatCtrl.dispose();
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      nameCtrl.dispose();
+      kcalCtrl.dispose();
+      proteinCtrl.dispose();
+      carbsCtrl.dispose();
+      fatCtrl.dispose();
+    });
   }
 }
 

@@ -1,10 +1,13 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Offline-first local SQLite database for HealthMate.
 ///
-/// Stores user profiles, all daily health trackers, and an ordered `sync_queue`
-/// table used by [OfflineSyncEngine] to replay offline changes to Supabase.
+/// Uses native SQLite on Android/iOS and `sqflite_common_ffi` on Desktop
+/// (Windows/Linux/macOS) so the app runs cleanly everywhere.
 class AppDatabase {
   AppDatabase._(this._db);
 
@@ -16,6 +19,23 @@ class AppDatabase {
   Database get db => _db;
 
   static Future<AppDatabase> open() async {
+    if (!kIsWeb &&
+        (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      sqfliteFfiInit();
+      final factory = databaseFactoryFfi;
+      final dir = await factory.getDatabasesPath();
+      await Directory(dir).create(recursive: true);
+      final dbPath = p.join(dir, _dbName);
+      final db = await factory.openDatabase(
+        dbPath,
+        options: OpenDatabaseOptions(
+          version: _dbVersion,
+          onCreate: _onCreate,
+        ),
+      );
+      return AppDatabase._(db);
+    }
+
     final databasesPath = await getDatabasesPath();
     final dbPath = p.join(databasesPath, _dbName);
     final db = await openDatabase(

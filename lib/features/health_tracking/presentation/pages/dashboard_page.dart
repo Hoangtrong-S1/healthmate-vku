@@ -258,7 +258,7 @@ class DashboardPage extends StatelessWidget {
         );
       },
     );
-    ctrl.dispose();
+    Future<void>.delayed(const Duration(milliseconds: 500), ctrl.dispose);
   }
 }
 

@@ -27,6 +27,7 @@ dependencies:
 
   # Offline-First Local Storage (SQLite + Preferences)
   sqflite: ^2.4.2
+  sqflite_common_ffi: ^2.3.5
   path: ^1.9.1
   shared_preferences: ^2.5.2
 
@@ -44,7 +45,6 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  sqflite_common_ffi: ^2.3.5
 
 flutter:
   uses-material-design: true

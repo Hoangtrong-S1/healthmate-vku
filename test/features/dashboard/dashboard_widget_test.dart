@@ -108,10 +108,13 @@ void main() {
     expect(find.textContaining('Xin chào, Trọng VKU'), findsOneWidget);
     expect(find.textContaining('0 / 2250 ml'), findsOneWidget);
 
-    await tester.tap(find.text('+250 ml'));
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 150)),
-    );
+    await tester.runAsync(() async {
+      final done = healthCubit.stream
+          .firstWhere((s) => (s.summary?.waterMl ?? 0) == 250)
+          .timeout(const Duration(seconds: 5));
+      await tester.tap(find.text('+250 ml'));
+      await done;
+    });
     await tester.pumpAndSettle();
 
     expect(find.textContaining('250 / 2250 ml'), findsOneWidget);
