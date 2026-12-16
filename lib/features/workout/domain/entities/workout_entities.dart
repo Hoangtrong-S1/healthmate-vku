@@ -4,14 +4,42 @@ import 'package:equatable/equatable.dart';
 import 'package:healthmate_vku/core/utils/date_utils.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 
+enum SetType {
+  normal('N', 'Chính'),
+  warmup('W', 'Khởi động'),
+  dropset('D', 'Drop-set'),
+  failure('F', 'Tới ngưỡng');
+
+  const SetType(this.code, this.label);
+  final String code;
+  final String label;
+
+  SetType get next {
+    final values = SetType.values;
+    return values[(index + 1) % values.length];
+  }
+
+  static SetType fromCode(String? code) {
+    return SetType.values.firstWhere(
+      (e) => e.code == code,
+      orElse: () => SetType.normal,
+    );
+  }
+}
+
 class ExerciseItem extends Equatable {
   const ExerciseItem({
     required this.id,
     required this.name,
     required this.muscleGroup,
     required this.description,
+    this.equipment = 'Cơ thể',
+    this.secondaryMuscles = '',
+    this.steps = const [],
+    this.commonMistake = '',
     this.defaultSets = 3,
-    this.defaultReps = 12,
+    this.defaultReps = 10,
+    this.defaultWeightKg = 0,
     this.defaultDurationSeconds = 40,
     this.metValue = 5.5,
   });
@@ -20,8 +48,13 @@ class ExerciseItem extends Equatable {
   final String name;
   final String muscleGroup;
   final String description;
+  final String equipment;
+  final String secondaryMuscles;
+  final List<String> steps;
+  final String commonMistake;
   final int defaultSets;
   final int defaultReps;
+  final double defaultWeightKg;
   final int defaultDurationSeconds;
   final double metValue;
 
@@ -31,8 +64,13 @@ class ExerciseItem extends Equatable {
         name,
         muscleGroup,
         description,
+        equipment,
+        secondaryMuscles,
+        steps,
+        commonMistake,
         defaultSets,
         defaultReps,
+        defaultWeightKg,
         defaultDurationSeconds,
         metValue,
       ];
@@ -44,24 +82,42 @@ class ExerciseSetEntry extends Equatable {
     required this.reps,
     required this.weightKg,
     this.completed = false,
+    this.setType = SetType.normal,
   });
 
   final int setNumber;
   final int reps;
   final double weightKg;
   final bool completed;
+  final SetType setType;
+
+  /// Total tonnage for this set (kg * reps).
+  double get volume => completed ? (weightKg * reps) : 0;
+
+  /// Epley 1RM formula: 1RM = weight * (1 + reps / 30).
+  double get estimated1RM {
+    if (weightKg <= 0 || reps <= 0) return 0;
+    if (reps == 1) return weightKg;
+    return weightKg * (1 + reps / 30.0);
+  }
+
+  String get compactLabel => weightKg > 0
+      ? '${weightKg == weightKg.roundToDouble() ? weightKg.round() : weightKg}kg × $reps'
+      : '$reps lần';
 
   ExerciseSetEntry copyWith({
     int? setNumber,
     int? reps,
     double? weightKg,
     bool? completed,
+    SetType? setType,
   }) {
     return ExerciseSetEntry(
       setNumber: setNumber ?? this.setNumber,
       reps: reps ?? this.reps,
       weightKg: weightKg ?? this.weightKg,
       completed: completed ?? this.completed,
+      setType: setType ?? this.setType,
     );
   }
 
@@ -70,6 +126,7 @@ class ExerciseSetEntry extends Equatable {
         'reps': reps,
         'kg': weightKg,
         'done': completed,
+        'type': setType.code,
       };
 
   factory ExerciseSetEntry.fromJson(Map<String, dynamic> json) {
@@ -78,11 +135,12 @@ class ExerciseSetEntry extends Equatable {
       reps: (json['reps'] as num?)?.toInt() ?? 10,
       weightKg: (json['kg'] as num?)?.toDouble() ?? 0,
       completed: json['done'] as bool? ?? true,
+      setType: SetType.fromCode(json['type'] as String?),
     );
   }
 
   @override
-  List<Object?> get props => [setNumber, reps, weightKg, completed];
+  List<Object?> get props => [setNumber, reps, weightKg, completed, setType];
 }
 
 class LoggedExerciseDetail extends Equatable {
@@ -97,6 +155,16 @@ class LoggedExerciseDetail extends Equatable {
   final List<ExerciseSetEntry> sets;
 
   int get completedSets => sets.where((s) => s.completed).length;
+
+  double get totalVolume => sets.fold(0.0, (s, e) => s + e.volume);
+
+  double get maxWeightKg => sets
+      .where((s) => s.completed)
+      .fold(0.0, (best, s) => s.weightKg > best ? s.weightKg : best);
+
+  double get best1RM => sets
+      .where((s) => s.completed)
+      .fold(0.0, (best, s) => s.estimated1RM > best ? s.estimated1RM : best);
 
   Map<String, dynamic> toJson() => {
         'name': exerciseName,
@@ -118,6 +186,50 @@ class LoggedExerciseDetail extends Equatable {
 
   @override
   List<Object?> get props => [exerciseName, muscleGroup, sets];
+}
+
+class GymTemplate extends Equatable {
+  const GymTemplate({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.splitTag,
+    required this.exerciseIds,
+    this.isCustom = false,
+  });
+
+  final String id;
+  final String title;
+  final String subtitle;
+  final String splitTag;
+  final List<String> exerciseIds;
+  final bool isCustom;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'subtitle': subtitle,
+        'splitTag': splitTag,
+        'exerciseIds': exerciseIds,
+        'isCustom': isCustom,
+      };
+
+  factory GymTemplate.fromJson(Map<String, dynamic> json) {
+    return GymTemplate(
+      id: json['id'] as String? ?? 'custom',
+      title: json['title'] as String? ?? 'Buổi tập Gym',
+      subtitle: json['subtitle'] as String? ?? '',
+      splitTag: json['splitTag'] as String? ?? 'Tự tạo',
+      exerciseIds: ((json['exerciseIds'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      isCustom: json['isCustom'] as bool? ?? true,
+    );
+  }
+
+  @override
+  List<Object?> get props =>
+      [id, title, subtitle, splitTag, exerciseIds, isCustom];
 }
 
 class GuidedRoutine extends Equatable {
@@ -184,8 +296,7 @@ class IntervalConfig extends Equatable {
   List<Object?> get props => [workSeconds, restSeconds, rounds];
 }
 
-/// Structured session metadata encoded cleanly into `workout_logs.note` JSON
-/// so both local SQLite and Supabase sync preserve full workout details.
+/// Structured session metadata encoded into `workout_logs.note` JSON.
 class WorkoutSessionMeta extends Equatable {
   const WorkoutSessionMeta({
     required this.mode,
@@ -193,19 +304,26 @@ class WorkoutSessionMeta extends Equatable {
     this.routineTitle,
     this.userNote,
     this.roundsCompleted,
+    this.prBadges = const [],
     this.exercises = const [],
   });
 
-  final String mode; // 'timer' | 'interval' | 'sets' | 'routine'
+  final String mode; // 'timer' | 'interval' | 'sets' | 'gym' | 'routine'
   final int rpe; // 1..5
   final String? routineTitle;
   final String? userNote;
   final int? roundsCompleted;
+  final List<String> prBadges;
   final List<LoggedExerciseDetail> exercises;
+
+  double get totalVolume => exercises.fold(0.0, (s, e) => s + e.totalVolume);
+
+  int get totalCompletedSets =>
+      exercises.fold(0, (s, e) => s + e.completedSets);
 
   String get modeLabel => switch (mode) {
         'interval' => 'HIIT / Tabata',
-        'sets' => 'Sets & Reps',
+        'sets' || 'gym' => 'Gym Pro',
         'routine' => 'Gói bài tập',
         _ => 'Tự do',
       };
@@ -219,7 +337,7 @@ class WorkoutSessionMeta extends Equatable {
       };
 
   String encode() => jsonEncode({
-        'v': 1,
+        'v': 2,
         'mode': mode,
         'rpe': rpe,
         if (routineTitle != null && routineTitle!.isNotEmpty)
@@ -227,6 +345,7 @@ class WorkoutSessionMeta extends Equatable {
         if (userNote != null && userNote!.trim().isNotEmpty)
           'note': userNote!.trim(),
         if (roundsCompleted != null) 'rounds': roundsCompleted,
+        if (prBadges.isNotEmpty) 'prs': prBadges,
         if (exercises.isNotEmpty)
           'exercises': exercises.map((e) => e.toJson()).toList(),
       });
@@ -239,12 +358,14 @@ class WorkoutSessionMeta extends Equatable {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
       final rawEx = (map['exercises'] as List<dynamic>?) ?? const [];
+      final rawPrs = (map['prs'] as List<dynamic>?) ?? const [];
       return WorkoutSessionMeta(
         mode: map['mode'] as String? ?? 'timer',
         rpe: ((map['rpe'] as num?)?.toInt() ?? 3).clamp(1, 5),
         routineTitle: map['routine'] as String?,
         userNote: map['note'] as String?,
         roundsCompleted: (map['rounds'] as num?)?.toInt(),
+        prBadges: rawPrs.map((e) => e.toString()).toList(),
         exercises: rawEx
             .whereType<Map<String, dynamic>>()
             .map(LoggedExerciseDetail.fromJson)
@@ -256,8 +377,248 @@ class WorkoutSessionMeta extends Equatable {
   }
 
   @override
-  List<Object?> get props =>
-      [mode, rpe, routineTitle, userNote, roundsCompleted, exercises];
+  List<Object?> get props => [
+        mode,
+        rpe,
+        routineTitle,
+        userNote,
+        roundsCompleted,
+        prBadges,
+        exercises,
+      ];
+}
+
+class ExerciseProgressPoint extends Equatable {
+  const ExerciseProgressPoint({
+    required this.date,
+    required this.maxWeightKg,
+    required this.estimated1RM,
+    required this.volumeKg,
+  });
+
+  final DateTime date;
+  final double maxWeightKg;
+  final double estimated1RM;
+  final double volumeKg;
+
+  @override
+  List<Object?> get props => [date, maxWeightKg, estimated1RM, volumeKg];
+}
+
+class ExercisePersonalRecord extends Equatable {
+  const ExercisePersonalRecord({
+    required this.exerciseName,
+    required this.muscleGroup,
+    required this.bestWeightKg,
+    required this.best1RM,
+    required this.bestVolumeKg,
+    required this.achievedAt,
+  });
+
+  final String exerciseName;
+  final String muscleGroup;
+  final double bestWeightKg;
+  final double best1RM;
+  final double bestVolumeKg;
+  final DateTime achievedAt;
+
+  @override
+  List<Object?> get props => [
+        exerciseName,
+        muscleGroup,
+        bestWeightKg,
+        best1RM,
+        bestVolumeKg,
+        achievedAt,
+      ];
+}
+
+/// Pure domain analytics for Progressive Overload, Personal Records (PR),
+/// 1RM progression curves, and Weekly Muscle Group Balance.
+class GymAnalyticsEngine {
+  const GymAnalyticsEngine._();
+
+  /// Returns completed sets from the most recent logged session of [exerciseName].
+  static List<ExerciseSetEntry> lastSessionSets(
+    String exerciseName,
+    List<WorkoutLog> history,
+  ) {
+    final sorted = List<WorkoutLog>.from(history)
+      ..sort((a, b) => b.loggedAt.compareTo(a.loggedAt));
+
+    for (final w in sorted) {
+      final meta = WorkoutSessionMeta.tryParse(w.note);
+      if (meta == null) continue;
+      for (final ex in meta.exercises) {
+        if (ex.exerciseName == exerciseName && ex.completedSets > 0) {
+          return ex.sets.where((s) => s.completed).toList();
+        }
+      }
+    }
+    return const [];
+  }
+
+  /// Detects new Personal Records achieved in [newExercises] compared to [history].
+  static List<String> detectNewPrBadges(
+    List<LoggedExerciseDetail> newExercises,
+    List<WorkoutLog> history,
+  ) {
+    final historicalBestWeight = <String, double>{};
+    final historicalBest1RM = <String, double>{};
+
+    for (final w in history) {
+      final meta = WorkoutSessionMeta.tryParse(w.note);
+      if (meta == null) continue;
+      for (final ex in meta.exercises) {
+        final prevW = historicalBestWeight[ex.exerciseName] ?? 0;
+        if (ex.maxWeightKg > prevW) {
+          historicalBestWeight[ex.exerciseName] = ex.maxWeightKg;
+        }
+        final prev1RM = historicalBest1RM[ex.exerciseName] ?? 0;
+        if (ex.best1RM > prev1RM) {
+          historicalBest1RM[ex.exerciseName] = ex.best1RM;
+        }
+      }
+    }
+
+    final badges = <String>[];
+    for (final ex in newExercises) {
+      if (ex.completedSets == 0 || ex.maxWeightKg <= 0) continue;
+      final prevW = historicalBestWeight[ex.exerciseName] ?? 0;
+      final prev1RM = historicalBest1RM[ex.exerciseName] ?? 0;
+      if (prevW > 0 && ex.maxWeightKg > prevW) {
+        badges.add(
+          'PR tạ mới: ${ex.exerciseName} (${ex.maxWeightKg.toStringAsFixed(1)} kg)',
+        );
+      } else if (prev1RM > 0 && ex.best1RM > prev1RM + 0.5) {
+        badges.add(
+          'PR 1RM: ${ex.exerciseName} (~${ex.best1RM.toStringAsFixed(1)} kg)',
+        );
+      } else if (prevW == 0 && ex.maxWeightKg > 0) {
+        badges.add(
+          'Mốc đầu tiên: ${ex.exerciseName} (${ex.maxWeightKg.toStringAsFixed(1)} kg)',
+        );
+      }
+    }
+    return badges;
+  }
+
+  /// Lists all distinct logged exercise names that have weighted or set history.
+  static List<String> loggedExerciseNames(List<WorkoutLog> history) {
+    final names = <String>{};
+    for (final w in history) {
+      final meta = WorkoutSessionMeta.tryParse(w.note);
+      if (meta == null) continue;
+      for (final ex in meta.exercises) {
+        if (ex.completedSets > 0) names.add(ex.exerciseName);
+      }
+    }
+    return names.toList()..sort();
+  }
+
+  /// Chronological progression points for a single exercise (oldest -> newest).
+  static List<ExerciseProgressPoint> progressionForExercise(
+    String exerciseName,
+    List<WorkoutLog> history,
+  ) {
+    final sorted = List<WorkoutLog>.from(history)
+      ..sort((a, b) => a.loggedAt.compareTo(b.loggedAt));
+
+    final points = <ExerciseProgressPoint>[];
+    for (final w in sorted) {
+      final meta = WorkoutSessionMeta.tryParse(w.note);
+      if (meta == null) continue;
+      for (final ex in meta.exercises) {
+        if (ex.exerciseName == exerciseName && ex.completedSets > 0) {
+          points.add(
+            ExerciseProgressPoint(
+              date: w.loggedAt,
+              maxWeightKg: ex.maxWeightKg,
+              estimated1RM: ex.best1RM,
+              volumeKg: ex.totalVolume,
+            ),
+          );
+        }
+      }
+    }
+    return points;
+  }
+
+  /// All-time Personal Records sorted by best 1RM descending.
+  static List<ExercisePersonalRecord> personalRecords(
+    List<WorkoutLog> history,
+  ) {
+    final map = <String, ExercisePersonalRecord>{};
+    for (final w in history) {
+      final meta = WorkoutSessionMeta.tryParse(w.note);
+      if (meta == null) continue;
+      for (final ex in meta.exercises) {
+        if (ex.completedSets == 0 || ex.maxWeightKg <= 0) continue;
+        final existing = map[ex.exerciseName];
+        if (existing == null ||
+            ex.best1RM > existing.best1RM ||
+            ex.maxWeightKg > existing.bestWeightKg) {
+          map[ex.exerciseName] = ExercisePersonalRecord(
+            exerciseName: ex.exerciseName,
+            muscleGroup: ex.muscleGroup,
+            bestWeightKg: existing == null
+                ? ex.maxWeightKg
+                : (ex.maxWeightKg > existing.bestWeightKg
+                    ? ex.maxWeightKg
+                    : existing.bestWeightKg),
+            best1RM: existing == null
+                ? ex.best1RM
+                : (ex.best1RM > existing.best1RM ? ex.best1RM : existing.best1RM),
+            bestVolumeKg: existing == null
+                ? ex.totalVolume
+                : (ex.totalVolume > existing.bestVolumeKg
+                    ? ex.totalVolume
+                    : existing.bestVolumeKg),
+            achievedAt: w.loggedAt,
+          );
+        }
+      }
+    }
+    final list = map.values.toList()
+      ..sort((a, b) => b.best1RM.compareTo(a.best1RM));
+    return list;
+  }
+
+  /// Counts completed sets per muscle group during the current Monday..Sunday week.
+  static Map<String, int> weeklyMuscleSets(
+    List<WorkoutLog> history, {
+    DateTime? anchor,
+  }) {
+    final now = AppDateUtils.startOfDay(anchor ?? DateTime.now());
+    final monday = DateTime(now.year, now.month, now.day - (now.weekday - 1));
+    final sundayEnd =
+        DateTime(monday.year, monday.month, monday.day + 6, 23, 59, 59, 999);
+
+    final counts = <String, int>{
+      'Ngực': 0,
+      'Lưng': 0,
+      'Vai': 0,
+      'Tay trước': 0,
+      'Tay sau': 0,
+      'Chân & Mông': 0,
+      'Bụng / Core': 0,
+    };
+
+    for (final w in history) {
+      if (w.loggedAt.isBefore(monday) || w.loggedAt.isAfter(sundayEnd)) {
+        continue;
+      }
+      final meta = WorkoutSessionMeta.tryParse(w.note);
+      if (meta == null) continue;
+      for (final ex in meta.exercises) {
+        final key = ex.muscleGroup == 'Chân' ? 'Chân & Mông' : ex.muscleGroup;
+        if (counts.containsKey(key)) {
+          counts[key] = (counts[key] ?? 0) + ex.completedSets;
+        }
+      }
+    }
+    return counts;
+  }
 }
 
 class WeeklyWorkoutStats extends Equatable {
@@ -267,6 +628,7 @@ class WeeklyWorkoutStats extends Equatable {
     required this.minutesThisWeek,
     required this.targetMinutes,
     required this.caloriesThisWeek,
+    required this.volumeThisWeekKg,
     required this.streakDays,
     required this.activeWeekdays,
     required this.dailyMinutesTrend,
@@ -277,11 +639,11 @@ class WeeklyWorkoutStats extends Equatable {
   final int minutesThisWeek;
   final int targetMinutes;
   final int caloriesThisWeek;
+  final double volumeThisWeekKg;
   final int streakDays;
-  final Set<int> activeWeekdays; // DateTime.monday (1) .. DateTime.sunday (7)
+  final Set<int> activeWeekdays;
   final List<DailyTrendPoint> dailyMinutesTrend;
 
-  /// Pure domain calculator for weekly progress, streak, and 7-day trend chart.
   static WeeklyWorkoutStats fromWorkouts(
     List<WorkoutLog> workouts, {
     DateTime? anchor,
@@ -303,6 +665,7 @@ class WeeklyWorkoutStats extends Equatable {
     int sessions = 0;
     int totalSeconds = 0;
     int totalKcal = 0;
+    double totalVolume = 0;
     final weekdays = <int>{};
     final activeDayKeys = <String>{};
     final minutesByDayKey = <String, double>{};
@@ -318,10 +681,11 @@ class WeeklyWorkoutStats extends Equatable {
         totalSeconds += w.durationSeconds;
         totalKcal += w.caloriesBurned;
         weekdays.add(w.loggedAt.weekday);
+        final meta = WorkoutSessionMeta.tryParse(w.note);
+        if (meta != null) totalVolume += meta.totalVolume;
       }
     }
 
-    // Calculate consecutive day streak ending today (or yesterday if today not yet logged)
     int streak = 0;
     var cursor = now;
     if (!activeDayKeys.contains(AppDateUtils.dayKey(cursor))) {
@@ -350,6 +714,7 @@ class WeeklyWorkoutStats extends Equatable {
       minutesThisWeek: (totalSeconds / 60).round(),
       targetMinutes: targetMinutes,
       caloriesThisWeek: totalKcal,
+      volumeThisWeekKg: totalVolume,
       streakDays: streak,
       activeWeekdays: weekdays,
       dailyMinutesTrend: trend,
@@ -363,6 +728,7 @@ class WeeklyWorkoutStats extends Equatable {
         minutesThisWeek,
         targetMinutes,
         caloriesThisWeek,
+        volumeThisWeekKg,
         streakDays,
         activeWeekdays,
         dailyMinutesTrend,

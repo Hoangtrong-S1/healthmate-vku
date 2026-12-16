@@ -24,14 +24,13 @@ void main() {
   sqfliteFfiInit();
 
   test('WeeklyWorkoutStats calculates streak, weekly totals & 7-day trend', () {
-    // Anchor: Wednesday 2026-12-16
     final anchor = DateTime(2026, 12, 16, 10, 0);
     final workouts = [
       WorkoutLog(
         id: '1',
         userId: 'u1',
         activityType: 'Chạy bộ',
-        durationSeconds: 1800, // 30m today (Wed)
+        durationSeconds: 1800,
         caloriesBurned: 280,
         loggedAt: DateTime(2026, 12, 16, 7, 30),
       ),
@@ -39,7 +38,7 @@ void main() {
         id: '2',
         userId: 'u1',
         activityType: 'Gym',
-        durationSeconds: 2400, // 40m Tue
+        durationSeconds: 2400,
         caloriesBurned: 220,
         loggedAt: DateTime(2026, 12, 15, 18, 0),
       ),
@@ -47,7 +46,7 @@ void main() {
         id: '3',
         userId: 'u1',
         activityType: 'HIIT',
-        durationSeconds: 900, // 15m Mon
+        durationSeconds: 900,
         caloriesBurned: 150,
         loggedAt: DateTime(2026, 12, 14, 17, 0),
       ),
@@ -63,28 +62,37 @@ void main() {
     expect(stats.dailyMinutesTrend.last.value, 30.0);
   });
 
-  test('WorkoutSessionMeta round-trips structured Sets×Reps & RPE JSON cleanly',
+  test('GymAnalyticsEngine computes Epley 1RM, PR badges, Previous & Muscle sets',
       () {
-    const meta = WorkoutSessionMeta(
-      mode: 'sets',
+    const setEntry = ExerciseSetEntry(
+      setNumber: 1,
+      reps: 10,
+      weightKg: 60,
+      completed: true,
+    );
+    // Epley: 60 * (1 + 10/30) = 80.0
+    expect(setEntry.volume, 600);
+    expect(setEntry.estimated1RM, closeTo(80.0, 0.1));
+
+    const prevMeta = WorkoutSessionMeta(
+      mode: 'gym',
       rpe: 4,
-      routineTitle: 'Tăng cơ toàn thân',
-      userNote: 'Tăng thêm 2kg tạ',
+      routineTitle: 'Push Day',
       exercises: [
         LoggedExerciseDetail(
-          exerciseName: 'Hít đất (Push-up)',
+          exerciseName: 'Đẩy ngực tạ đòn (Barbell Bench Press)',
           muscleGroup: 'Ngực',
           sets: [
             ExerciseSetEntry(
               setNumber: 1,
-              reps: 15,
-              weightKg: 0,
+              reps: 10,
+              weightKg: 50,
               completed: true,
             ),
             ExerciseSetEntry(
               setNumber: 2,
-              reps: 12,
-              weightKg: 0,
+              reps: 8,
+              weightKg: 55,
               completed: true,
             ),
           ],
@@ -92,23 +100,52 @@ void main() {
       ],
     );
 
-    final encoded = meta.encode();
-    final parsed = WorkoutSessionMeta.tryParse(encoded);
-    expect(parsed, isNotNull);
-    expect(parsed!.mode, 'sets');
-    expect(parsed.rpe, 4);
-    expect(parsed.routineTitle, 'Tăng cơ toàn thân');
-    expect(parsed.userNote, 'Tăng thêm 2kg tạ');
-    expect(parsed.exercises.length, 1);
-    expect(parsed.exercises.first.completedSets, 2);
+    final history = [
+      WorkoutLog(
+        id: 'g1',
+        userId: 'u1',
+        activityType: 'Gym',
+        durationSeconds: 2700,
+        caloriesBurned: 260,
+        note: prevMeta.encode(),
+        loggedAt: DateTime(2026, 12, 15, 18, 0),
+      ),
+    ];
+
+    final prevSets = GymAnalyticsEngine.lastSessionSets(
+      'Đẩy ngực tạ đòn (Barbell Bench Press)',
+      history,
+    );
+    expect(prevSets.length, 2);
+    expect(prevSets.last.weightKg, 55);
+
+    // New session beats max weight (60 > 55) -> triggers PR badge
+    final newPrs = GymAnalyticsEngine.detectNewPrBadges(
+      const [
+        LoggedExerciseDetail(
+          exerciseName: 'Đẩy ngực tạ đòn (Barbell Bench Press)',
+          muscleGroup: 'Ngực',
+          sets: [setEntry],
+        ),
+      ],
+      history,
+    );
+    expect(newPrs.length, 1);
+    expect(newPrs.first, contains('PR tạ mới'));
+
+    final muscleSets = GymAnalyticsEngine.weeklyMuscleSets(
+      history,
+      anchor: DateTime(2026, 12, 16),
+    );
+    expect(muscleSets['Ngực'], 2);
   });
 
-  test('WorkoutCatalog provides curated exercises and routines', () {
-    expect(WorkoutCatalog.exercises.length, greaterThanOrEqualTo(10));
-    expect(WorkoutCatalog.routines.length, 4);
+  test('WorkoutCatalog provides 30+ Gym exercises and 6 Split Templates', () {
+    expect(WorkoutCatalog.exercises.length, greaterThanOrEqualTo(30));
+    expect(WorkoutCatalog.defaultGymTemplates.length, 6);
   });
 
-  testWidgets('WorkoutHubPage switches smoothly across all 4 workout modes',
+  testWidgets('WorkoutHubPage switches smoothly across Gym, Cardio & Analytics',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     late AppDatabase db;
@@ -164,19 +201,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Subtab 1: Gym
+    expect(find.text('Buổi tập Gym mới'), findsOneWidget);
+    expect(find.text('Giáo án Gym chuẩn (Split Templates)'), findsOneWidget);
+
+    // Subtab 2: Cardio
+    await tester.tap(find.text('Cardio'));
+    await tester.pumpAndSettle();
+    expect(find.text('HIIT / Tabata'), findsOneWidget);
+
+    // Subtab 3: Thống kê
+    await tester.tap(find.text('Thống kê'));
+    await tester.pumpAndSettle();
     expect(find.text('Mục tiêu tuần này'), findsOneWidget);
-
-    await tester.tap(find.text('HIIT').first);
-    await tester.pumpAndSettle();
-    expect(find.text('HIIT / Tabata đếm vòng'), findsOneWidget);
-
-    await tester.tap(find.text('Sets'));
-    await tester.pumpAndSettle();
-    expect(find.text('Thêm bài tập'), findsOneWidget);
-
-    await tester.tap(find.text('Gói tập'));
-    await tester.pumpAndSettle();
-    expect(find.text('Đốt mỡ nhanh tại phòng trọ'), findsOneWidget);
+    expect(find.text('Cân bằng nhóm cơ tuần này'), findsOneWidget);
 
     await tester.runAsync(() async {
       await authCubit.close();

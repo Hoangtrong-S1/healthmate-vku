@@ -22,6 +22,7 @@ Future<PostWorkoutSummaryResult?> showPostWorkoutSummarySheet(
   required int caloriesBurned,
   required String modeLabel,
   String? extraSummary,
+  List<String> prBadges = const [],
 }) async {
   int selectedRpe = 3;
   final noteCtrl = TextEditingController();
@@ -118,6 +119,35 @@ Future<PostWorkoutSummaryResult?> showPostWorkoutSummarySheet(
                       child: Text(
                         extraSummary,
                         style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                  if (prBadges.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '🏆 Kỷ lục cá nhân mới (PR)!',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.warning,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          ...prBadges.map(
+                            (b) => Text(
+                              '• $b',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -249,6 +279,29 @@ Future<void> showWorkoutDetailSheet(
                     ),
                   ],
                 ),
+                if (meta != null && meta.totalVolume > 0) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Chip(
+                        avatar: const Icon(Icons.fitness_center_rounded, size: 15),
+                        label: Text(
+                          'Tổng Volume: ${meta.totalVolume.round()} kg',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      ...meta.prBadges.map(
+                        (b) => Chip(
+                          backgroundColor:
+                              AppColors.accent.withValues(alpha: 0.16),
+                          label: Text('🏆 $b', style: const TextStyle(fontSize: 11.5)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 if (meta?.roundsCompleted != null) ...[
                   const SizedBox(height: 12),
                   Chip(
