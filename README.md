@@ -23,10 +23,10 @@
 
 | STT | Họ và tên | MSSV | GitHub | Vai trò chính | Issues phụ trách |
 | :-: | :--- | :--- | :--- | :--- | :-: |
-| 1 | *(Cập nhật)* | *(Cập nhật)* | [@Hoangtrong-S1](https://github.com/Hoangtrong-S1) | Trưởng nhóm · Kiến trúc, Supabase Cloud, Offline Sync, AI Coach & Release APK | `#2`, `#8` |
-| 2 | *(Cập nhật)* | *(Cập nhật)* | [@Txtien-225](https://github.com/Txtien-225) | Module Dinh dưỡng, Calo Pro, Kho món Việt, ML Kit & AI Vision QA | `#3`, `#6` |
-| 3 | *(Cập nhật)* | *(Cập nhật)* | [@meomeohuhu](https://github.com/meomeohuhu) | Figma Prototype M1, Module Tập luyện Gym Pro, Rest Timer & Biểu đồ 1RM | `#1`, `#4` |
-| 4 | *(Cập nhật)* | *(Cập nhật)* | [@tunghuynh2611](https://github.com/tunghuynh2611) | Branding (App Icon), Dashboard/Profile, QA thiết bị thật & Báo cáo/Slide M4 | `#5`, `#7` |
+| 1 | *(Cập nhật)* | *(Cập nhật)* | [@Hoangtrong-S1](https://github.com/Hoangtrong-S1) | Trưởng nhóm · Kiến trúc, Supabase Cloud, Offline Sync, CI/CD, AI Coach & Release APK | `#2`, `#8`, `#9`, `#10` |
+| 2 | *(Cập nhật)* | *(Cập nhật)* | [@Txtien-225](https://github.com/Txtien-225) | Module Dinh dưỡng, Calo Pro, Kho món Việt/Favorites, BMR/TDEE, ML Kit & AI Vision QA | `#3`, `#6`, `#11`, `#12` |
+| 3 | *(Cập nhật)* | *(Cập nhật)* | [@meomeohuhu](https://github.com/meomeohuhu) | Figma Prototype M1, Module Tập luyện Gym Pro, Lịch sử chi tiết, Cardio/HIIT & Biểu đồ 1RM | `#1`, `#4`, `#13`, `#14` |
+| 4 | *(Cập nhật)* | *(Cập nhật)* | [@tunghuynh2611](https://github.com/tunghuynh2611) | Branding (App Icon), Dashboard Streak, Hồ sơ/Xuất báo cáo, QA thiết bị thật & Báo cáo/Slide M4 | `#5`, `#7`, `#15`, `#16` |
 
 ---
 
