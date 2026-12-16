@@ -1,10 +1,9 @@
 // HealthMate VKU Capstone — Supabase Edge Function: AI Food Photo Analyzer (Vision)
-// Supports:
-//   - Google AI Studio key (`AIza...`) via generativelanguage.googleapis.com
-//   - Vertex AI Express key (`AQ....`) via aiplatform.googleapis.com
-//   - Groq Free API key (`gsk_...`) via api.groq.com (Llama 4 Scout Vision)
-// Deploy: supabase functions deploy analyze-food
-// Secret: supabase secrets set GEMINI_API_KEY=<your_key>
+// Auto-routes by API key prefix stored in Supabase Secret `GEMINI_API_KEY`:
+//   - `sk-or-...` : OpenRouter Free Vision (Gemma 4 31B / Gemma 4 26B / Nemotron VL)
+//   - `gsk_...`   : Groq Free Vision (Llama 4 Scout)
+//   - `AQ....`    : Google Vertex AI Express Mode (Gemini 2.5 Flash)
+//   - `AIza...`   : Google AI Studio (Gemini 2.5 Flash)
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -27,6 +26,16 @@ Trả về DUY NHẤT một JSON object hợp lệ (không markdown, không gi�
   "notes": "1 câu nhận xét dinh dưỡng ngắn gọn"
 }
 Nếu ảnh không chứa thực phẩm/đồ uống, trả về {"error": "not_food"}.`;
+
+function extractJson(raw: string): Record<string, unknown> {
+  const cleaned = raw.replace(/```json|```/g, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    return JSON.parse(cleaned.slice(start, end + 1));
+  }
+  return JSON.parse(cleaned);
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -68,48 +77,74 @@ serve(async (req) => {
       );
     }
 
-    // Route 1: Groq Vision (`gsk_...`)
-    if (apiKey.startsWith("gsk_")) {
-      const visionModel =
-        Deno.env.get("GROQ_VISION_MODEL") ?? "meta-llama/llama-4-scout-17b-16e-instruct";
-      const aiRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: visionModel,
-          temperature: 0.2,
-          max_tokens: 350,
-          response_format: { type: "json_object" },
-          messages: [
+    // Route 1: OpenRouter (`sk-or-...`) or Groq (`gsk_...`) Vision
+    if (apiKey.startsWith("sk-or-") || apiKey.startsWith("gsk_")) {
+      const isOpenRouter = apiKey.startsWith("sk-or-");
+      const url = isOpenRouter
+        ? "https://openrouter.ai/api/v1/chat/completions"
+        : "https://api.groq.com/openai/v1/chat/completions";
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      };
+      if (isOpenRouter) {
+        headers["HTTP-Referer"] = "https://healthmate-vku.app";
+        headers["X-Title"] = "HealthMate VKU";
+      }
+
+      const messages = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: PROMPT },
             {
-              role: "user",
-              content: [
-                { type: "text", text: PROMPT },
-                {
-                  type: "image_url",
-                  image_url: { url: `data:${mimeType};base64,${imageBase64}` },
-                },
-              ],
+              type: "image_url",
+              image_url: { url: `data:${mimeType};base64,${imageBase64}` },
             },
           ],
-        }),
+        },
+      ];
+
+      const reqBody = isOpenRouter
+        ? {
+            model: "google/gemma-4-31b-it:free",
+            models: [
+              "google/gemma-4-31b-it:free",
+              "google/gemma-4-26b-a4b-it:free",
+              "nvidia/nemotron-3.5-super-vl:free",
+            ],
+            temperature: 0.2,
+            max_tokens: 450,
+            messages,
+          }
+        : {
+            model:
+              Deno.env.get("GROQ_VISION_MODEL") ??
+              "meta-llama/llama-4-scout-17b-16e-instruct",
+            temperature: 0.2,
+            max_tokens: 400,
+            response_format: { type: "json_object" },
+            messages,
+          };
+
+      const aiRes = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(reqBody),
       });
 
       if (!aiRes.ok) {
         const detail = await aiRes.text();
         return new Response(
-          JSON.stringify({ error: "Groq Vision upstream error", detail }),
+          JSON.stringify({ error: "Cloud Vision upstream error", detail }),
           { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
       }
 
       const payload = await aiRes.json();
       const rawText = payload?.choices?.[0]?.message?.content ?? "{}";
-      const cleaned = rawText.replace(/```json|```/g, "").trim();
-      const parsed = JSON.parse(cleaned);
+      const parsed = extractJson(rawText);
       return new Response(
         JSON.stringify({ ...parsed, provider: "gemini_vision" }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -153,8 +188,7 @@ serve(async (req) => {
 
     const payload = await aiRes.json();
     const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-    const cleaned = rawText.replace(/```json|```/g, "").trim();
-    const parsed = JSON.parse(cleaned);
+    const parsed = extractJson(rawText);
 
     return new Response(
       JSON.stringify({ ...parsed, provider: "gemini_vision" }),

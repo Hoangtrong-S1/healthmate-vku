@@ -1,10 +1,10 @@
 // HealthMate VKU Capstone — Supabase Edge Function: AI Health & Fitness Coach Pro
-// Supports:
-//   - Google AI Studio key (`AIza...`) via generativelanguage.googleapis.com
-//   - Vertex AI Express key (`AQ....`) via aiplatform.googleapis.com
-//   - Groq Free API key (`gsk_...`) via api.groq.com (Llama 3.3 70B)
-// Deploy: supabase functions deploy health-coach
-// Secret: supabase secrets set GEMINI_API_KEY=<your_key>
+// Auto-routes by API key prefix stored in Supabase Secret `GEMINI_API_KEY`:
+//   - `sk-or-...` : OpenRouter Free (Gemma 4 31B / Gemma 4 26B / openrouter/free)
+//   - `gsk_...`   : Groq Free (Llama 3.3 70B)
+//   - `AQ....`    : Google Vertex AI Express Mode (Gemini 2.5 Flash)
+//   - `AIza...`   : Google AI Studio (Gemini 2.5 Flash)
+// Deploy: Supabase Dashboard -> Edge Functions -> health-coach (or `supabase functions deploy health-coach`)
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -33,7 +33,7 @@ Quy tắc bắt buộc:
 1. Chỉ trả lời chủ đề sức khỏe, dinh dưỡng, giấc ngủ, gym và thói quen lành mạnh.
 2. Dựa hoàn toàn trên số liệu thật trong healthSnapshot (Calo, Macro, Volume Gym, nhóm cơ thiếu tập, PR, xu hướng 7 ngày); không tự bịa số liệu.
 3. Không chẩn đoán bệnh hay kê đơn thuốc thay bác sĩ.
-4. Trình bày gọn gàng bằng tiếng Việt với **in đậm** cho ý chính và gạch đầu dòng (tối đa 6 dòng), luôn kết thúc bằng 1 hành động cụ thể người dùng có thể làm ngay.`;
+4. Trình bày gọn gàng bằng tiếng Việt tự nhiên với **in đậm** cho ý chính và gạch đầu dòng (tối đa 6 dòng), luôn kết thúc bằng 1 hành động cụ thể người dùng có thể làm ngay.`;
 }
 
 serve(async (req) => {
@@ -82,9 +82,13 @@ serve(async (req) => {
     const userMessageText =
       `Dữ liệu sức khỏe mới nhất (JSON):\n${JSON.stringify(snapshot)}\n\nCâu hỏi: ${prompt}`;
 
-    // Route 1: Groq Free API (`gsk_...`)
-    if (apiKey.startsWith("gsk_")) {
-      const groqModel = Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile";
+    // Route 1: OpenRouter (`sk-or-...`) or Groq (`gsk_...`) OpenAI-compatible API
+    if (apiKey.startsWith("sk-or-") || apiKey.startsWith("gsk_")) {
+      const isOpenRouter = apiKey.startsWith("sk-or-");
+      const url = isOpenRouter
+        ? "https://openrouter.ai/api/v1/chat/completions"
+        : "https://api.groq.com/openai/v1/chat/completions";
+
       const messages = [
         { role: "system", content: systemPrompt },
         ...rawHistory
@@ -96,24 +100,44 @@ serve(async (req) => {
         { role: "user", content: userMessageText },
       ];
 
-      const aiRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      };
+      if (isOpenRouter) {
+        headers["HTTP-Referer"] = "https://healthmate-vku.app";
+        headers["X-Title"] = "HealthMate VKU";
+      }
+
+      const reqBody = isOpenRouter
+        ? {
+            model: "google/gemma-4-31b-it:free",
+            models: [
+              "google/gemma-4-31b-it:free",
+              "google/gemma-4-26b-a4b-it:free",
+              "openrouter/free",
+            ],
+            messages,
+            temperature: 0.45,
+            max_tokens: 800,
+          }
+        : {
+            model: Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile",
+            messages,
+            temperature: 0.45,
+            max_tokens: 650,
+          };
+
+      const aiRes = await fetch(url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: groqModel,
-          messages,
-          temperature: 0.45,
-          max_tokens: 550,
-        }),
+        headers,
+        body: JSON.stringify(reqBody),
       });
 
       if (!aiRes.ok) {
         const detail = await aiRes.text();
         return new Response(
-          JSON.stringify({ error: "Groq upstream error", detail }),
+          JSON.stringify({ error: "Cloud AI upstream error", detail }),
           { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
       }
@@ -154,7 +178,7 @@ serve(async (req) => {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents,
-        generationConfig: { temperature: 0.45, maxOutputTokens: 550 },
+        generationConfig: { temperature: 0.45, maxOutputTokens: 650 },
       }),
     });
 
