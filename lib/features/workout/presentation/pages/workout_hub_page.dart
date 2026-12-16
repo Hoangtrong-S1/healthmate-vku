@@ -400,10 +400,14 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Mẫu buổi tập của tôi (${_customTemplates.length})',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
+            Expanded(
+              child: Text(
+                'Mẫu buổi tập của tôi (${_customTemplates.length})',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
             TextButton.icon(
