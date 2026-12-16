@@ -13,7 +13,7 @@ class PickedFoodResult {
   final NutritionFacts facts;
 }
 
-/// Searchable 45-item Vietnamese Food Catalog + Recent Quick Re-log + Portion Scaling.
+/// Searchable 63-item Vietnamese & Da Nang Food Catalog + Recent Quick Re-log + Portion Scaling.
 Future<PickedFoodResult?> showVietnameseFoodPickerSheet(
   BuildContext context, {
   required MealType initialMealType,
@@ -80,7 +80,7 @@ Future<PickedFoodResult?> showVietnameseFoodPickerSheet(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   child: TextField(
                     decoration: const InputDecoration(
-                      hintText: 'Tìm món ăn (vd: phở bò, cơm tấm, ức gà...)',
+                      hintText: 'Tìm món ăn (vd: mì quảng, bún chả cá, cơm gà...)',
                       prefixIcon: Icon(Icons.search_rounded),
                       isDense: true,
                     ),
