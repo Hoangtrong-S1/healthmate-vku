@@ -1,4 +1,8 @@
-// HealthMate VKU Capstone — Supabase Edge Function: AI Health & Fitness Coach Pro (Gemini API)
+// HealthMate VKU Capstone — Supabase Edge Function: AI Health & Fitness Coach Pro
+// Supports:
+//   - Google AI Studio key (`AIza...`) via generativelanguage.googleapis.com
+//   - Vertex AI Express key (`AQ....`) via aiplatform.googleapis.com
+//   - Groq Free API key (`gsk_...`) via api.groq.com (Llama 3.3 70B)
 // Deploy: supabase functions deploy health-coach
 // Secret: supabase secrets set GEMINI_API_KEY=<your_key>
 
@@ -40,9 +44,9 @@ serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
-    const geminiKey = Deno.env.get("GEMINI_API_KEY");
+    const apiKey = (Deno.env.get("GEMINI_API_KEY") ?? "").trim();
 
-    if (!supabaseUrl || !supabaseAnonKey || !geminiKey) {
+    if (!supabaseUrl || !supabaseAnonKey || !apiKey) {
       return new Response(
         JSON.stringify({ error: "Missing server configuration." }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -74,6 +78,58 @@ serve(async (req) => {
       );
     }
 
+    const systemPrompt = buildSystemPrompt(mode);
+    const userMessageText =
+      `Dữ liệu sức khỏe mới nhất (JSON):\n${JSON.stringify(snapshot)}\n\nCâu hỏi: ${prompt}`;
+
+    // Route 1: Groq Free API (`gsk_...`)
+    if (apiKey.startsWith("gsk_")) {
+      const groqModel = Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile";
+      const messages = [
+        { role: "system", content: systemPrompt },
+        ...rawHistory
+          .filter((h: Record<string, unknown>) => typeof h?.text === "string" && h.text.trim().length > 0)
+          .map((h: Record<string, unknown>) => ({
+            role: h.role === "model" ? "assistant" : "user",
+            content: String(h.text).slice(0, 600),
+          })),
+        { role: "user", content: userMessageText },
+      ];
+
+      const aiRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: groqModel,
+          messages,
+          temperature: 0.45,
+          max_tokens: 550,
+        }),
+      });
+
+      if (!aiRes.ok) {
+        const detail = await aiRes.text();
+        return new Response(
+          JSON.stringify({ error: "Groq upstream error", detail }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const payload = await aiRes.json();
+      const reply =
+        payload?.choices?.[0]?.message?.content?.trim() ??
+        "Mình chưa phân tích được câu hỏi này, bạn thử hỏi cụ thể hơn về Gym, dinh dưỡng hoặc giấc ngủ nhé.";
+
+      return new Response(
+        JSON.stringify({ reply, provider: "gemini", mode }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // Route 2: Gemini Developer API (`AIza...`) or Vertex AI Express (`AQ....`)
     const contents = [
       ...rawHistory
         .filter((h: Record<string, unknown>) => typeof h?.text === "string" && h.text.trim().length > 0)
@@ -83,23 +139,20 @@ serve(async (req) => {
         })),
       {
         role: "user",
-        parts: [
-          {
-            text: `Dữ liệu sức khỏe mới nhất (JSON):\n${JSON.stringify(snapshot)}\n\nCâu hỏi: ${prompt}`,
-          },
-        ],
+        parts: [{ text: userMessageText }],
       },
     ];
 
     const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
-    const endpoint =
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
+    const endpoint = apiKey.startsWith("AQ.")
+      ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const aiRes = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: buildSystemPrompt(mode) }] },
+        systemInstruction: { parts: [{ text: systemPrompt }] },
         contents,
         generationConfig: { temperature: 0.45, maxOutputTokens: 550 },
       }),
