@@ -154,6 +154,7 @@ Future<void> initDependencies({
       () => NutritionCubit(
         repository: sl<NutritionRepository>(),
         scanner: sl<MlKitFoodScannerService>(),
+        prefs: sl<SharedPreferences>(),
       ),
     );
 

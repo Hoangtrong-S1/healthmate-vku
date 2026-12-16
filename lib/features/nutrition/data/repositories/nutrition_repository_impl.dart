@@ -1,5 +1,6 @@
 import 'package:dartz/dartz.dart';
 import 'package:healthmate_vku/core/error/failures.dart';
+import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/nutrition_local_datasource.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/open_food_facts_datasource.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
@@ -36,6 +37,7 @@ class NutritionRepositoryImpl implements NutritionRepository {
     required String userId,
     required MealType mealType,
     required NutritionFacts facts,
+    DateTime? loggedAt,
   }) async {
     if (facts.name.trim().isEmpty || facts.calories < 0) {
       return const Left(
@@ -54,7 +56,7 @@ class NutritionRepositoryImpl implements NutritionRepository {
         fatG: facts.fatG,
         source: facts.source,
         barcode: facts.barcode,
-        loggedAt: DateTime.now(),
+        loggedAt: loggedAt ?? DateTime.now(),
       );
       await _local.insertMeal(meal);
       return Right(meal);
@@ -85,6 +87,46 @@ class NutritionRepositoryImpl implements NutritionRepository {
       return Right(found);
     } catch (e) {
       return Left(NetworkFailure('Lỗi tra cứu mã vạch: $e'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, List<DailyTrendPoint>>> getCalorieTrend({
+    required String userId,
+    DateTime? anchor,
+    int days = 7,
+  }) async {
+    try {
+      return Right(
+        await _local.getCalorieTrend(userId: userId, anchor: anchor, days: days),
+      );
+    } catch (e) {
+      return Left(DatabaseFailure('Không thể tải biểu đồ calo 7 ngày: $e'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, int>> getBurnedCaloriesForDate({
+    required String userId,
+    required DateTime date,
+  }) async {
+    try {
+      return Right(
+        await _local.getBurnedCaloriesForDate(userId: userId, date: date),
+      );
+    } catch (e) {
+      return Left(DatabaseFailure('Không thể tải calo đốt từ tập luyện: $e'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, List<NutritionFacts>>> getRecentFoods(
+    String userId,
+  ) async {
+    try {
+      return Right(await _local.getRecentUniqueFoods(userId));
+    } catch (e) {
+      return Left(DatabaseFailure('Không thể tải danh sách món gần đây: $e'));
     }
   }
 }

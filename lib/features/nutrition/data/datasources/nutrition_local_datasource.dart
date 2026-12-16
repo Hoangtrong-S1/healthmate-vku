@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:healthmate_vku/core/database/app_database.dart';
 import 'package:healthmate_vku/core/utils/date_utils.dart';
+import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -45,6 +46,86 @@ class NutritionLocalDataSource {
           ),
         )
         .toList();
+  }
+
+  Future<List<DailyTrendPoint>> getCalorieTrend({
+    required String userId,
+    DateTime? anchor,
+    int days = 7,
+  }) async {
+    final dates = AppDateUtils.lastNDays(days, anchor: anchor);
+    final points = <DailyTrendPoint>[];
+    for (final day in dates) {
+      final res = await _db.rawQuery(
+        '''
+        SELECT COALESCE(SUM(calories), 0) AS total
+        FROM meal_logs
+        WHERE user_id = ? AND is_deleted = 0 AND logged_at BETWEEN ? AND ?
+        ''',
+        [
+          userId,
+          AppDateUtils.startOfDay(day).toIso8601String(),
+          AppDateUtils.endOfDay(day).toIso8601String(),
+        ],
+      );
+      points.add(
+        DailyTrendPoint(
+          date: day,
+          value: (res.first['total'] as num?)?.toDouble() ?? 0,
+        ),
+      );
+    }
+    return points;
+  }
+
+  Future<int> getBurnedCaloriesForDate({
+    required String userId,
+    required DateTime date,
+  }) async {
+    final res = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(calories_burned), 0) AS total
+      FROM workout_logs
+      WHERE user_id = ? AND is_deleted = 0 AND logged_at BETWEEN ? AND ?
+      ''',
+      [
+        userId,
+        AppDateUtils.startOfDay(date).toIso8601String(),
+        AppDateUtils.endOfDay(date).toIso8601String(),
+      ],
+    );
+    return (res.first['total'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<List<NutritionFacts>> getRecentUniqueFoods(String userId) async {
+    final rows = await _db.query(
+      'meal_logs',
+      where: 'user_id = ? AND is_deleted = 0',
+      whereArgs: [userId],
+      orderBy: 'logged_at DESC',
+      limit: 40,
+    );
+    final seen = <String>{};
+    final result = <NutritionFacts>[];
+    for (final r in rows) {
+      final name = (r['name']! as String).trim();
+      final key = name.toLowerCase();
+      if (seen.add(key)) {
+        result.add(
+          NutritionFacts(
+            name: name,
+            calories: (r['calories']! as num).toInt(),
+            proteinG: (r['protein_g']! as num).toDouble(),
+            carbsG: (r['carbs_g']! as num).toDouble(),
+            fatG: (r['fat_g']! as num).toDouble(),
+            source: r['source']! as String,
+            barcode: r['barcode'] as String?,
+          ),
+        );
+        if (result.length >= 12) break;
+      }
+    }
+    return result;
   }
 
   Future<void> insertMeal(MealLog meal) async {
