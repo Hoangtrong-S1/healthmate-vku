@@ -8,6 +8,7 @@ import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart'
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_state.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/widgets/health_report_sheet.dart';
 
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key, this.syncSection});
@@ -121,6 +122,19 @@ class ProfilePage extends StatelessWidget {
                   ),
                 ),
               ),
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                key: const ValueKey('export-report-tile'),
+                leading: const Icon(Icons.ios_share_rounded),
+                title: const Text('Xem / Sao chép báo cáo sức khỏe 7 ngày'),
+                subtitle: const Text(
+                  'JSON · CSV · Văn bản — sao lưu hoặc gửi tư vấn',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _openWeeklyReport(context, profile),
+              ),
+            ),
             const SizedBox(height: 20),
             OutlinedButton.icon(
               onPressed: () => context.read<AuthCubit>().signOut(),
@@ -138,6 +152,15 @@ class ProfilePage extends StatelessWidget {
         );
       },
     );
+  }
+
+  Future<void> _openWeeklyReport(
+    BuildContext context,
+    UserProfile profile,
+  ) async {
+    final report = await context.read<HealthCubit>().buildWeeklyReport(profile);
+    if (!context.mounted) return;
+    await HealthReportSheet.show(context, report);
   }
 
   Future<void> _showGoalsDialog(
