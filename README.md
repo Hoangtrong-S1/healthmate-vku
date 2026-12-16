@@ -21,11 +21,12 @@
 
 ## 2. Thành viên nhóm & Phân công
 
-| STT | Họ và tên | MSSV | GitHub | Vai trò chính | Đóng góp |
+| STT | Họ và tên | MSSV | GitHub | Vai trò chính | Issues phụ trách |
 | :-: | :--- | :--- | :--- | :--- | :-: |
-| 1 | *(Cập nhật)* | *(Cập nhật)* | [@Hoangtrong-S1](https://github.com/Hoangtrong-S1) | Trưởng nhóm · Clean Architecture & Backend/Sync | *(Cập nhật)* |
-| 2 | *(Cập nhật)* | *(Cập nhật)* | [@Txtien-225](https://github.com/Txtien-225) | *(Cập nhật)* | *(Cập nhật)* |
-| 3 | *(Thêm thành viên)* | | | | |
+| 1 | *(Cập nhật)* | *(Cập nhật)* | [@Hoangtrong-S1](https://github.com/Hoangtrong-S1) | Trưởng nhóm · Kiến trúc, Supabase Cloud, Offline Sync, AI Coach & Release APK | `#2`, `#8` |
+| 2 | *(Cập nhật)* | *(Cập nhật)* | [@Txtien-225](https://github.com/Txtien-225) | Module Dinh dưỡng, Calo Pro, Kho món Việt, ML Kit & AI Vision QA | `#3`, `#6` |
+| 3 | *(Cập nhật)* | *(Cập nhật)* | [@meomeohuhu](https://github.com/meomeohuhu) | Figma Prototype M1, Module Tập luyện Gym Pro, Rest Timer & Biểu đồ 1RM | `#1`, `#4` |
+| 4 | *(Cập nhật)* | *(Cập nhật)* | [@tunghuynh2611](https://github.com/tunghuynh2611) | Branding (App Icon), Dashboard/Profile, QA thiết bị thật & Báo cáo/Slide M4 | `#5`, `#7` |
 
 ---
 
@@ -89,12 +90,14 @@ cp .env.example .env   # (Tùy chọn: điền SUPABASE_URL & SUPABASE_ANON_KEY;
 flutter pub get
 flutter analyze
 flutter test
-flutter run
+flutter run --dart-define-from-file=.env
+flutter build apk --release --dart-define-from-file=.env
 ```
 
-### Triển khai Backend Supabase (tùy chọn để bật đồng bộ Cloud & Gemini AI)
+### Triển khai Backend Supabase (tùy chọn để bật đồng bộ Cloud & AI)
 ```bash
 supabase db push
-supabase secrets set GEMINI_API_KEY=<your_gemini_api_key>
+supabase secrets set GEMINI_API_KEY=<your_ai_api_key>
 supabase functions deploy health-coach
+supabase functions deploy analyze-food
 ```
