@@ -204,7 +204,7 @@ class _NutritionPageState extends State<NutritionPage> {
                     children: [
                       CircularProgressIndicator(),
                       SizedBox(height: 8),
-                      Text('Đang phân tích hình ảnh món ăn bằng AI...'),
+                      Text('Đang quét và phân tích dữ liệu dinh dưỡng...'),
                     ],
                   ),
                 )
@@ -416,7 +416,13 @@ class _NutritionPageState extends State<NutritionPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
           title: Text(
-            initial == null ? 'Thêm món thủ công' : 'Xác nhận kết quả quét AI',
+            initial == null
+                ? 'Thêm món thủ công'
+                : initial.source == 'barcode'
+                    ? 'Xác nhận sản phẩm mã vạch'
+                    : initial.source == 'ocr'
+                        ? 'Xác nhận kết quả quét nhãn OCR'
+                        : 'Xác nhận kết quả quét AI',
           ),
           content: SingleChildScrollView(
             child: Column(
@@ -491,9 +497,18 @@ class _NutritionPageState extends State<NutritionPage> {
                   facts: NutritionFacts(
                     name: name,
                     calories: kcal,
-                    proteinG: double.tryParse(proteinCtrl.text.trim()) ?? 0,
-                    carbsG: double.tryParse(carbsCtrl.text.trim()) ?? 0,
-                    fatG: double.tryParse(fatCtrl.text.trim()) ?? 0,
+                    proteinG: double.tryParse(
+                          proteinCtrl.text.trim().replaceAll(',', '.'),
+                        ) ??
+                        0,
+                    carbsG: double.tryParse(
+                          carbsCtrl.text.trim().replaceAll(',', '.'),
+                        ) ??
+                        0,
+                    fatG: double.tryParse(
+                          fatCtrl.text.trim().replaceAll(',', '.'),
+                        ) ??
+                        0,
                     source: initial?.source ?? 'manual',
                     barcode: initial?.barcode,
                   ),

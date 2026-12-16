@@ -73,7 +73,51 @@ void main() {
 
   test('VietnameseFoodCatalog supports diacritic-free search & portion scaling',
       () {
-    expect(VietnameseFoodCatalog.items.length, greaterThanOrEqualTo(40));
+    expect(VietnameseFoodCatalog.items.length, greaterThanOrEqualTo(60));
+
+    // Verify all catalog IDs are unique and nutrition data is complete
+    final ids = VietnameseFoodCatalog.items.map((e) => e.id).toSet();
+    expect(ids.length, VietnameseFoodCatalog.items.length);
+    for (final item in VietnameseFoodCatalog.items) {
+      expect(item.calories, greaterThan(0));
+      expect(item.servingGrams, greaterThan(0));
+      expect(item.proteinG, greaterThanOrEqualTo(0));
+      expect(item.carbsG, greaterThanOrEqualTo(0));
+      expect(item.fatG, greaterThanOrEqualTo(0));
+    }
+
+    // Verify Da Nang & VKU student specialties
+    final daNangItems =
+        VietnameseFoodCatalog.search(category: 'Đặc sản Đà Nẵng');
+    expect(daNangItems.length, greaterThanOrEqualTo(12));
+    expect(
+      VietnameseFoodCatalog.search(query: 'mi quang').length,
+      greaterThanOrEqualTo(3),
+    );
+    expect(
+      VietnameseFoodCatalog.search(query: 'banh trang cuon thit heo')
+          .any((f) => f.id == 'banh_trang_cuon_thit_heo'),
+      isTrue,
+    );
+    expect(
+      VietnameseFoodCatalog.search(query: 'bun cha ca')
+          .any((f) => f.id == 'bun_cha_ca_da_nang'),
+      isTrue,
+    );
+    expect(
+      VietnameseFoodCatalog.search(query: 'trung vit lon')
+          .any((f) => f.id == 'trung_vit_lon'),
+      isTrue,
+    );
+    expect(
+      VietnameseFoodCatalog.search(query: 'sua dau nanh').length,
+      greaterThanOrEqualTo(2),
+    );
+    expect(
+      VietnameseFoodCatalog.search(query: 'com ga hoi an')
+          .any((f) => f.id == 'com_ga_xe'),
+      isTrue,
+    );
 
     final matches = VietnameseFoodCatalog.search(query: 'pho bo');
     expect(matches.any((f) => f.id == 'pho_bo'), isTrue);
@@ -214,6 +258,11 @@ void main() {
     await tester.tap(find.text('Kho món Việt'));
     await tester.pumpAndSettle();
     expect(find.text('Kho món ăn Việt Nam'), findsOneWidget);
+    expect(find.text('Đặc sản Đà Nẵng'), findsOneWidget);
+    await tester.tap(find.text('Đặc sản Đà Nẵng'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mì Quảng ếch'), findsOneWidget);
+    expect(find.text('Bún chả cá Đà Nẵng'), findsOneWidget);
     Navigator.of(tester.element(find.text('Kho món ăn Việt Nam'))).pop();
     await tester.pumpAndSettle();
 

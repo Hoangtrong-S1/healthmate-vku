@@ -119,7 +119,7 @@ class AiFoodPhotoService {
               note: 'Nhận diện thông số trực tiếp từ ảnh trên thiết bị (ML Kit).',
             );
           }
-          // Try matching any recognized food keyword against our 45 VN foods
+          // Try matching any recognized food keyword against our 60+ VN foods
           final text = recognized.text.trim();
           if (text.isNotEmpty) {
             for (final word in text.split(RegExp(r'\s+'))) {

@@ -2,48 +2,98 @@ import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart'
 
 /// Pure-Dart nutrition label parser used on top of Google ML Kit Text Recognition.
 ///
-/// Extracts Energy (kcal), Protein, Carbs, and Fat from both English and
-/// Vietnamese nutrition facts labels.
+/// Extracts Energy (kcal / kJ), Protein, Carbs, and Fat from both English and
+/// Vietnamese nutrition facts labels (including bilingual labels, decimal commas,
+/// and diacritic-stripped OCR output from ML Kit Latin script).
 class NutritionLabelParser {
   const NutritionLabelParser._();
 
-  static final _kcalPattern = RegExp(
-    r'(?:calories|energy|năng\s*lượng|nang\s*luong|kcal)[^\d]{0,18}(\d{1,4}(?:[.,]\d)?)\s*(?:kcal|cal)?',
+  static final _perServingNoise = RegExp(
+    r'(?:/|\bper\b|\btrong\b|\bmoi\b)\s*\d+(?:[.,]\d+)?\s*(?:ml|g|gam|gr)\b',
     caseSensitive: false,
   );
+
   static final _standaloneKcal = RegExp(
-    r'(\d{1,4})\s*kcal\b',
+    r'(?<![\d.,])(\d{1,4}(?:[.,]\d{1,2})?)\s*kcal\b',
     caseSensitive: false,
   );
+
+  static final _kcalPattern = RegExp(
+    r'\b(?:calories?|calo|energy|nang\s*luong)\b[^0-9]{0,32}(?:<\s*)?(\d{1,4}(?:[.,]\d{1,2})?)(?![\d.,])(?!\s*(?:kj|ml|%)\b)\s*(?:kcal|cal)?',
+    caseSensitive: false,
+  );
+
+  static final _kjPattern = RegExp(
+    r'(?<![\d.,])(\d{2,5}(?:[.,]\d{1,2})?)\s*kj\b',
+    caseSensitive: false,
+  );
+
   static final _proteinPattern = RegExp(
-    r'(?:protein|chất\s*đạm|chat\s*dam|đạm|dam)[^\d]{0,16}(\d{1,3}(?:[.,]\d)?)\s*g?',
+    r'\b(?:protein|chat\s*dam|tong\s*(?:chat\s*)?dam|dam(?!\s*bao))\b[^0-9]{0,32}(?:<\s*)?(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.,])(?!\s*(?:%|ml|kcal|kj)\b)\s*(?:g|gam|gr)?',
     caseSensitive: false,
   );
+
   static final _carbsPattern = RegExp(
-    r'(?:carbohydrate|carbs?|tinh\s*bột|đường\s*bột|cacbohydrat)[^\d]{0,16}(\d{1,3}(?:[.,]\d)?)\s*g?',
+    r'\b(?:total\s*carbohydrates?|tong\s*(?:luong\s*)?(?:carbohydrat\w*|duong\s*bot|chat\s*bot\s*duong)|carbohydrat\w*|cacbon?hydrat\w*|hydrat\s*cacbon|chat\s*bot\s*duong|tinh\s*bot|duong\s*bot|carbs?)\b[^0-9]{0,34}(?:<\s*)?(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.,])(?!\s*(?:%|ml|kcal|kj)\b)\s*(?:g|gam|gr)?',
     caseSensitive: false,
   );
+
+  static final _totalFatPattern = RegExp(
+    r'\b(?:total\s*fat|tong\s*(?:luong\s*)?chat\s*beo|chat\s*beo\s*tong(?:\s*so)?)\b[^0-9]{0,32}(?:<\s*)?(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.,])(?!\s*(?:%|ml|kcal|kj)\b)\s*(?:g|gam|gr)?',
+    caseSensitive: false,
+  );
+
   static final _fatPattern = RegExp(
-    r'(?:total\s*fat|fat|chất\s*béo|chat\s*beo|lipid)[^\d]{0,16}(\d{1,3}(?:[.,]\d)?)\s*g?',
+    r'\b(?:chat\s*beo(?!\s*(?:bao\s*hoa|chuyen\s*hoa|khong\s*bao\s*hoa|trans))|lipid|(?<!saturated\s)(?<!trans\s)fat)\b[^0-9]{0,32}(?:<\s*)?(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.,])(?!\s*(?:%|ml|kcal|kj)\b)\s*(?:g|gam|gr)?',
     caseSensitive: false,
   );
+
+  static String _stripDiacritics(String input) {
+    const from =
+        'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+    const to =
+        'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+    var lower = input.toLowerCase();
+    for (var i = 0; i < from.length; i++) {
+      lower = lower.replaceAll(from[i], to[i]);
+    }
+    return lower;
+  }
 
   static double? _parseNum(String? raw) {
     if (raw == null) return null;
-    return double.tryParse(raw.replaceAll(',', '.'));
+    final parsed = double.tryParse(raw.replaceAll(',', '.'));
+    if (parsed == null) return null;
+    return double.parse(parsed.toStringAsFixed(1));
   }
 
-  static NutritionFacts? parse(String rawText, {String fallbackName = 'Thực phẩm quét nhãn'}) {
-    final normalized = rawText.replaceAll('\n', ' ').trim();
-    if (normalized.isEmpty) return null;
+  static NutritionFacts? parse(
+    String rawText, {
+    String fallbackName = 'Thực phẩm quét nhãn',
+  }) {
+    final collapsed = rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.isEmpty) return null;
+
+    final ascii = _stripDiacritics(collapsed);
+    final cleaned = ascii.replaceAll(_perServingNoise, ' ');
 
     final kcalMatch =
-        _standaloneKcal.firstMatch(normalized) ?? _kcalPattern.firstMatch(normalized);
-    final proteinMatch = _proteinPattern.firstMatch(normalized);
-    final carbsMatch = _carbsPattern.firstMatch(normalized);
-    final fatMatch = _fatPattern.firstMatch(normalized);
+        _standaloneKcal.firstMatch(cleaned) ?? _kcalPattern.firstMatch(cleaned);
+    final kjMatch = kcalMatch == null ? _kjPattern.firstMatch(cleaned) : null;
 
-    final calories = _parseNum(kcalMatch?.group(1))?.round();
+    final proteinMatch = _proteinPattern.firstMatch(cleaned);
+    final carbsMatch = _carbsPattern.firstMatch(cleaned);
+    final fatMatch =
+        _totalFatPattern.firstMatch(cleaned) ?? _fatPattern.firstMatch(cleaned);
+
+    int? calories = _parseNum(kcalMatch?.group(1))?.round();
+    if (calories == null && kjMatch != null) {
+      final kj = _parseNum(kjMatch.group(1));
+      if (kj != null) {
+        calories = (kj / 4.184).round();
+      }
+    }
+
     final protein = _parseNum(proteinMatch?.group(1)) ?? 0;
     final carbs = _parseNum(carbsMatch?.group(1)) ?? 0;
     final fat = _parseNum(fatMatch?.group(1)) ?? 0;
