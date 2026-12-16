@@ -164,10 +164,14 @@ class _NutritionPageState extends State<NutritionPage> {
                                   color: AppColors.primary,
                                 ),
                                 const SizedBox(width: 8),
-                                Text(
-                                  _dateLabel(state.selectedDate),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
+                                Flexible(
+                                  child: Text(
+                                    _dateLabel(state.selectedDate),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ],

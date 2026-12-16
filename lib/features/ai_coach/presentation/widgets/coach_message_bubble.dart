@@ -201,13 +201,17 @@ class CoachMessageBubble extends StatelessWidget {
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            message.provider == 'gemini'
-                                ? 'Gemini Cloud AI'
-                                : 'HealthMate Expert AI (Offline)',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontSize: 10.5,
-                              color: theme.colorScheme.onSurfaceVariant,
+                          Flexible(
+                            child: Text(
+                              message.provider == 'gemini'
+                                  ? 'Gemini Cloud AI'
+                                  : 'HealthMate Expert AI (Offline)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10.5,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ],
