@@ -18,6 +18,7 @@ import 'package:healthmate_vku/features/health_tracking/data/repositories/health
 import 'package:healthmate_vku/features/health_tracking/domain/repositories/health_repository.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_usecases.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/mlkit_food_scanner_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/nutrition_local_datasource.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/open_food_facts_datasource.dart';
@@ -143,6 +144,12 @@ Future<void> initDependencies({
     ..registerLazySingleton<MlKitFoodScannerService>(
       () => MlKitFoodScannerService(),
     )
+    ..registerLazySingleton<AiFoodPhotoService>(
+      () => AiFoodPhotoService(
+        connectivity: sl<ConnectivityService>(),
+        supabaseClient: supabase,
+      ),
+    )
     ..registerLazySingleton<NutritionRepository>(
       () => NutritionRepositoryImpl(
         localDataSource: sl<NutritionLocalDataSource>(),
@@ -154,6 +161,7 @@ Future<void> initDependencies({
       () => NutritionCubit(
         repository: sl<NutritionRepository>(),
         scanner: sl<MlKitFoodScannerService>(),
+        photoAnalyzer: sl<AiFoodPhotoService>(),
         prefs: sl<SharedPreferences>(),
       ),
     );

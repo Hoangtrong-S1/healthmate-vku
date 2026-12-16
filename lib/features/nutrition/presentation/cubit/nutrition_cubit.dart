@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:healthmate_vku/core/utils/date_utils.dart';
 import 'package:healthmate_vku/features/auth/domain/entities/user_profile.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/mlkit_food_scanner_service.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:healthmate_vku/features/nutrition/domain/repositories/nutrition_repository.dart';
@@ -15,9 +16,11 @@ class NutritionCubit extends Cubit<NutritionState> {
   NutritionCubit({
     required NutritionRepository repository,
     required MlKitFoodScannerService scanner,
+    AiFoodPhotoService? photoAnalyzer,
     SharedPreferences? prefs,
   })  : _repository = repository,
         _scanner = scanner,
+        _photoAnalyzer = photoAnalyzer,
         _prefs = prefs,
         super(NutritionState.initial());
 
@@ -25,6 +28,7 @@ class NutritionCubit extends Cubit<NutritionState> {
 
   final NutritionRepository _repository;
   final MlKitFoodScannerService _scanner;
+  final AiFoodPhotoService? _photoAnalyzer;
   final SharedPreferences? _prefs;
 
   CaloriePlan _loadSavedPlan(String userId, {UserProfile? profile}) {
@@ -226,6 +230,42 @@ class NutritionCubit extends Cubit<NutritionState> {
         state.copyWith(
           isScanning: false,
           message: 'Lỗi quét OCR ML Kit: $e',
+        ),
+      );
+    }
+  }
+
+  Future<void> analyzeFoodPhoto({
+    ImageSource source = ImageSource.camera,
+  }) async {
+    final analyzer = _photoAnalyzer;
+    if (analyzer == null) {
+      emit(state.copyWith(message: 'Dịch vụ phân tích ảnh AI chưa sẵn sàng.'));
+      return;
+    }
+    emit(state.copyWith(isScanning: true, clearMessage: true));
+    try {
+      final result = await analyzer.captureAndAnalyze(source: source);
+      if (result == null) {
+        emit(state.copyWith(isScanning: false));
+        return;
+      }
+      final providerTag = result.provider == 'gemini_vision'
+          ? 'Gemini Vision'
+          : (result.provider == 'mlkit_ocr' ? 'ML Kit OCR' : 'AI Ước tính');
+      emit(
+        state.copyWith(
+          isScanning: false,
+          scannedDraft: result.facts,
+          message:
+              '[$providerTag] ${result.facts.name} · ~${result.facts.calories} kcal${result.note != null ? "\n${result.note}" : ""}',
+        ),
+      );
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isScanning: false,
+          message: 'Lỗi phân tích ảnh món ăn: $e',
         ),
       );
     }

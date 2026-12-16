@@ -199,10 +199,70 @@ class _NutritionPageState extends State<NutritionPage> {
               const SizedBox(height: 12),
               if (state.isScanning)
                 const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Center(child: CircularProgressIndicator()),
+                  padding: EdgeInsets.symmetric(vertical: 14),
+                  child: Column(
+                    children: [
+                      CircularProgressIndicator(),
+                      SizedBox(height: 8),
+                      Text('Đang phân tích hình ảnh món ăn bằng AI...'),
+                    ],
+                  ),
                 )
-              else
+              else ...[
+                Card(
+                  color: AppColors.primary.withValues(alpha: 0.1),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () => _pickSourceAndRun(
+                      context,
+                      (src) => context
+                          .read<NutritionCubit>()
+                          .analyzeFoodPhoto(source: src),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            backgroundColor: AppColors.primary,
+                            child: Icon(
+                              Icons.camera_enhance_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Chụp ảnh phân tích món ăn AI',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                                Text(
+                                  'Gemini Vision tự ước lượng Calo, Đạm, Carb & Chất béo',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.arrow_forward_ios_rounded,
+                            size: 16,
+                            color: AppColors.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
@@ -221,7 +281,7 @@ class _NutritionPageState extends State<NutritionPage> {
                     Expanded(
                       child: _ActionButton(
                         icon: Icons.document_scanner_rounded,
-                        label: 'Quét OCR',
+                        label: 'Quét nhãn',
                         onTap: () => _pickSourceAndRun(
                           context,
                           (src) => context
@@ -254,6 +314,7 @@ class _NutritionPageState extends State<NutritionPage> {
                     ),
                   ],
                 ),
+              ],
               const SizedBox(height: 16),
               // 4 structured Meal Sections (Breakfast / Lunch / Dinner / Snack)
               ...MealType.values.map(

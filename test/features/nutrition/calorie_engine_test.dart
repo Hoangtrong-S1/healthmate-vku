@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:healthmate_vku/core/database/app_database.dart';
+import 'package:healthmate_vku/core/network/connectivity_service.dart';
 import 'package:healthmate_vku/core/theme/app_theme.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
 import 'package:healthmate_vku/features/auth/data/datasources/auth_local_datasource.dart';
 import 'package:healthmate_vku/features/auth/data/datasources/auth_remote_datasource.dart';
 import 'package:healthmate_vku/features/auth/data/repositories/auth_repository_impl.dart';
@@ -24,6 +26,13 @@ import 'package:healthmate_vku/features/nutrition/presentation/pages/nutrition_p
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
+
+class _OfflineConn implements ConnectivityService {
+  @override
+  Future<bool> get isOnline async => false;
+  @override
+  Stream<bool> get onStatusChanged => const Stream.empty();
+}
 
 void main() {
   sqfliteFfiInit();
@@ -117,6 +126,18 @@ void main() {
     expect(recentRes.getOrElse(() => const []).length, 1);
 
     await db.close();
+  });
+
+  test('AiFoodPhotoService provides smart offline estimate from food filename',
+      () async {
+    final service = AiFoodPhotoService(connectivity: _OfflineConn());
+    final res = await service.analyzeImagePath(
+      '/tmp/pho_bo_lunch.jpg',
+      fileName: 'pho_bo_lunch.jpg',
+    );
+    expect(res.facts.name, contains('Phở bò'));
+    expect(res.facts.calories, 480);
+    expect(res.facts.source, 'ai');
   });
 
   testWidgets('NutritionPage renders Net Calories, 4 meals & opens Food Picker',
