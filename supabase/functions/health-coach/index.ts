@@ -33,7 +33,7 @@ Quy tắc bắt buộc:
 1. Chỉ trả lời chủ đề sức khỏe, dinh dưỡng, giấc ngủ, gym và thói quen lành mạnh.
 2. Dựa hoàn toàn trên số liệu thật trong healthSnapshot (Calo, Macro, Volume Gym, nhóm cơ thiếu tập, PR, xu hướng 7 ngày); không tự bịa số liệu.
 3. Không chẩn đoán bệnh hay kê đơn thuốc thay bác sĩ.
-4. Trình bày gọn gàng bằng tiếng Việt tự nhiên với **in đậm** cho ý chính và gạch đầu dòng (tối đa 6 dòng), luôn kết thúc bằng 1 hành động cụ thể người dùng có thể làm ngay.`;
+4. Trình bày gọn gàng bằng **100% tiếng Việt tự nhiên** (không dịch nửa Anh nửa Việt cho tên món ăn như "cơm brown" hay "grilled chicken"), dùng **in đậm** cho ý chính và gạch đầu dòng (tối đa 6 dòng), luôn kết thúc trọn vẹn câu với 1 hành động cụ thể người dùng làm được ngay.`;
 }
 
 serve(async (req) => {
@@ -114,18 +114,19 @@ serve(async (req) => {
             model: "google/gemma-4-31b-it:free",
             models: [
               "google/gemma-4-31b-it:free",
-              "google/gemma-4-26b-a4b-it:free",
+              "z-ai/glm-5.3:free",
+              "nvidia/nemotron-3-ultra-550b-a55b:free",
               "openrouter/free",
             ],
             messages,
             temperature: 0.45,
-            max_tokens: 800,
+            max_tokens: 2000,
           }
         : {
             model: Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile",
             messages,
             temperature: 0.45,
-            max_tokens: 650,
+            max_tokens: 1200,
           };
 
       const aiRes = await fetch(url, {
