@@ -12,6 +12,7 @@ import 'package:healthmate_vku/features/ai_coach/presentation/cubit/ai_coach_cub
 import 'package:healthmate_vku/features/ai_coach/presentation/pages/ai_coach_page.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/app_shell_page.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/pages/nutrition_page.dart';
@@ -76,6 +77,7 @@ class _HealthMateAppState extends State<HealthMateApp> {
         BlocProvider<AuthCubit>.value(value: _authCubit),
         BlocProvider<SyncCubit>.value(value: _syncCubit),
         BlocProvider<HealthCubit>(create: (_) => sl<HealthCubit>()),
+        BlocProvider<WaterCupCubit>(create: (_) => sl<WaterCupCubit>()),
         BlocProvider<NutritionCubit>(create: (_) => sl<NutritionCubit>()),
         BlocProvider<AiCoachCubit>(create: (_) => sl<AiCoachCubit>()),
       ],

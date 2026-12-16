@@ -28,6 +28,7 @@ import 'package:healthmate_vku/features/health_tracking/data/repositories/health
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_usecases.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/app_shell_page.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/mlkit_food_scanner_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/nutrition_local_datasource.dart';
@@ -167,6 +168,7 @@ void main() {
     );
 
     final themeCubit = ThemeCubit(prefs);
+    final waterCupCubit = WaterCupCubit(prefs);
 
     // 1. Capture Login Page
     final loginKey = GlobalKey();
@@ -273,6 +275,7 @@ void main() {
           BlocProvider.value(value: themeCubit),
           BlocProvider.value(value: authCubit),
           BlocProvider.value(value: healthCubit),
+          BlocProvider.value(value: waterCupCubit),
           BlocProvider.value(value: nutritionCubit),
           BlocProvider.value(value: coachCubit),
           BlocProvider.value(value: syncCubit),
