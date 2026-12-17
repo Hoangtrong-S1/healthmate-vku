@@ -132,6 +132,48 @@ void main() {
   });
 
   test(
+      'NutritionLabelParser derives kcal from macros on multi-line OCR tables without energy line',
+      () {
+    const multilineNoKcal = '''
+    Thành phần dinh dưỡng / 100g
+    Chất đạm / Protein
+    10,0 g (20%)
+    Tinh bột / Carbs
+    20,0 g (7%)
+    Chất béo / Fat
+    5,0 g (8%)
+    ''';
+
+    final parsed = NutritionLabelParser.parse(multilineNoKcal);
+    expect(parsed, isNotNull);
+    expect(parsed!.proteinG, 10.0);
+    expect(parsed.carbsG, 20.0);
+    expect(parsed.fatG, 5.0);
+    // 10*4 + 20*4 + 5*9 = 165 kcal
+    expect(parsed.calories, 165);
+  });
+
+  test(
+      'NutritionLabelParser ignores saturated fat before total fat & supports Calo keyword',
+      () {
+    const raw = '''
+    Thông tin dinh dưỡng / 1 gói
+    Calo: 245
+    Chất béo bão hòa: 4,2 g
+    Tổng chất béo: 11,5 g
+    Chất bột đường: 30,0 g
+    Chất đạm: 5,2 g
+    ''';
+
+    final parsed = NutritionLabelParser.parse(raw);
+    expect(parsed, isNotNull);
+    expect(parsed!.calories, 245);
+    expect(parsed.fatG, 11.5);
+    expect(parsed.carbsG, 30.0);
+    expect(parsed.proteinG, 5.2);
+  });
+
+  test(
       'OpenFoodFactsDataSource prioritizes Vietnamese product names, rounds macros & handles kJ fallback',
       () async {
     final mockResponses = <String, Map<String, dynamic>>{
