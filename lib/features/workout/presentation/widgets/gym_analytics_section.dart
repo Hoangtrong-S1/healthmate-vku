@@ -190,9 +190,16 @@ class _GymAnalyticsSectionState extends State<GymAnalyticsSection> {
                                 bottomTitles: AxisTitles(
                                   sideTitles: SideTitles(
                                     showTitles: true,
-                                    interval: 1,
+                                    interval: points.length > 6
+                                        ? (points.length / 4).ceilToDouble()
+                                        : 1,
                                     getTitlesWidget: (value, meta) {
-                                      final i = value.toInt();
+                                      if ((value - value.roundToDouble())
+                                              .abs() >
+                                          0.01) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      final i = value.round();
                                       if (i < 0 || i >= points.length) {
                                         return const SizedBox.shrink();
                                       }
