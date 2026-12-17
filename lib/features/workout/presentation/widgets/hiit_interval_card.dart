@@ -66,7 +66,10 @@ class _HiitIntervalCardState extends State<HiitIntervalCard> {
       _running = true;
     });
 
+    _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      var shouldFinish = false;
       setState(() {
         _totalElapsed++;
         if (_remainingSeconds > 1) {
@@ -75,7 +78,7 @@ class _HiitIntervalCardState extends State<HiitIntervalCard> {
           // Phase transition
           if (_isWorkPhase) {
             if (_currentRound >= _config.rounds) {
-              _completeNow();
+              shouldFinish = true;
               return;
             }
             _isWorkPhase = false;
@@ -87,13 +90,17 @@ class _HiitIntervalCardState extends State<HiitIntervalCard> {
           }
         }
       });
+      if (shouldFinish) {
+        _completeNow();
+      }
     });
   }
 
   Future<void> _completeNow() async {
     _timer?.cancel();
     final elapsed = _totalElapsed;
-    final roundsDone = _isWorkPhase ? _currentRound : _currentRound;
+    final roundsDone = _currentRound;
+    if (!mounted) return;
     setState(() {
       _running = false;
       _started = false;

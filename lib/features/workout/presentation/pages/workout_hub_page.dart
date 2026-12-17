@@ -73,11 +73,21 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
       _stopwatchTimer?.cancel();
       setState(() => _running = false);
     } else {
+      _stopwatchTimer?.cancel();
       setState(() => _running = true);
       _stopwatchTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
         setState(() => _elapsedSeconds++);
       });
     }
+  }
+
+  void _resetStopwatch() {
+    _stopwatchTimer?.cancel();
+    setState(() {
+      _running = false;
+      _elapsedSeconds = 0;
+    });
   }
 
   String _formatDuration(int totalSeconds) {
@@ -89,7 +99,7 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
     return h > 0 ? '${h.toString().padLeft(2, '0')}:$mm:$ss' : '$mm:$ss';
   }
 
-  Future<void> _saveWithSummary({
+  Future<bool> _saveWithSummary({
     required String activityType,
     required int durationSeconds,
     required String modeCode,
@@ -100,7 +110,7 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
     List<String> prBadges = const [],
   }) async {
     final profile = context.read<AuthCubit>().currentProfile;
-    if (profile == null || durationSeconds <= 0) return;
+    if (profile == null || durationSeconds <= 0) return false;
 
     final estCalories = WorkoutLog.estimateCalories(
       activityType: activityType,
@@ -129,7 +139,7 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
       extraSummary: extraParts.isEmpty ? null : extraParts.join(' · '),
       prBadges: prBadges,
     );
-    if (summary == null || !mounted) return;
+    if (summary == null || !mounted) return false;
 
     final meta = WorkoutSessionMeta(
       mode: modeCode,
@@ -158,6 +168,7 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
         ),
       );
     }
+    return true;
   }
 
   Future<void> _startGymSession({
@@ -207,16 +218,16 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
   Future<void> _finishStopwatch() async {
     _stopwatchTimer?.cancel();
     final sec = _elapsedSeconds;
-    setState(() {
-      _running = false;
-      _elapsedSeconds = 0;
-    });
-    await _saveWithSummary(
+    setState(() => _running = false);
+    final saved = await _saveWithSummary(
       activityType: _selectedActivity,
       durationSeconds: sec,
       modeCode: 'timer',
       modeLabel: 'Tự do',
     );
+    if (saved && mounted) {
+      setState(() => _elapsedSeconds = 0);
+    }
   }
 
   Future<void> _launchRoutine(GuidedRoutine routine) async {
@@ -697,7 +708,11 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
                     icon: Icon(
                       _running ? Icons.pause_rounded : Icons.play_arrow_rounded,
                     ),
-                    label: Text(_running ? 'Tạm dừng' : 'Bắt đầu'),
+                    label: Text(
+                      _running
+                          ? 'Tạm dừng'
+                          : (_elapsedSeconds > 0 ? 'Tiếp tục' : 'Bắt đầu'),
+                    ),
                   ),
                 ),
                 if (_elapsedSeconds > 0) ...[
@@ -718,6 +733,14 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
                 ],
               ],
             ),
+            if (_elapsedSeconds > 0 && !_running) ...[
+              const SizedBox(height: 6),
+              TextButton.icon(
+                onPressed: _resetStopwatch,
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: const Text('Đặt lại đồng hồ'),
+              ),
+            ],
           ],
         ),
       ),
