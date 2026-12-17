@@ -24,6 +24,9 @@ class FoodCatalogItem extends Equatable {
   final double carbsG;
   final double fatG;
 
+  bool get isHighProtein => proteinG >= 20.0;
+  bool get isLowCalorie => calories <= 300;
+
   /// Scales calories & macros by [multiplier] (e.g. 0.5, 1.0, 1.5, 2.0).
   NutritionFacts toScaledFacts(double multiplier) {
     final safe = multiplier.clamp(0.1, 20.0);
@@ -792,6 +795,10 @@ class VietnameseFoodCatalog {
   static List<FoodCatalogItem> search({
     String query = '',
     String category = 'Tất cả',
+    bool favoritesOnly = false,
+    bool highProteinOnly = false,
+    bool lowCalorieOnly = false,
+    Set<String> favoriteIds = const {},
   }) {
     final normQuery = _stripDiacritics(query.trim());
     final tokens = normQuery
@@ -800,6 +807,9 @@ class VietnameseFoodCatalog {
         .toList();
     return items.where((item) {
       if (category != 'Tất cả' && item.category != category) return false;
+      if (favoritesOnly && !favoriteIds.contains(item.id)) return false;
+      if (highProteinOnly && !item.isHighProtein) return false;
+      if (lowCalorieOnly && !item.isLowCalorie) return false;
       if (tokens.isEmpty) return true;
       final haystack =
           '${_stripDiacritics(item.name)} ${_stripDiacritics(item.category)}';
