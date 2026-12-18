@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:healthmate_vku/features/ai_coach/domain/entities/coach_message.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/services/health_score_engine.dart';
+import 'package:healthmate_vku/features/ai_coach/domain/services/natural_log_parser.dart';
 import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
@@ -9,6 +12,7 @@ class CoachReplyDraft {
     required this.title,
     required this.text,
     this.metrics = const [],
+    this.cards = const [],
     this.actions = const [],
     this.followUps = const [],
   });
@@ -16,6 +20,7 @@ class CoachReplyDraft {
   final String title;
   final String text;
   final List<CoachMetricChip> metrics;
+  final List<CoachCardItem> cards;
   final List<CoachAction> actions;
   final List<String> followUps;
 }
@@ -60,19 +65,14 @@ class HealthCoachAnalyzer {
       );
     }
 
-    // 1. Pre / Post workout nutrition
-    if (_matchesAny(norm, const [
-      'truoc tap',
-      'sau tap',
-      'truoc va sau',
-      'pre workout',
-      'post workout',
-      'an gi truoc',
-    ])) {
-      return _buildWorkoutNutrition(snapshot);
-    }
+    // 0b. Natural-language quick log detection (e.g. "vừa uống 350ml nước và ăn 1 tô phở bò")
+    final parsedLog = NaturalLogParser.tryParse(
+      prompt: prompt,
+      snapshot: snapshot,
+    );
+    if (parsedLog != null) return parsedLog;
 
-    // 2. DOMS / muscle soreness / recovery / stretching
+    // 1. DOMS / muscle soreness / recovery / stretching (check before "sau tap" nutrition)
     if (_matchesAny(norm, const [
       'dau moi',
       'nhuc co',
@@ -83,6 +83,18 @@ class HealthCoachAnalyzer {
       'chan thuong nhe',
     ])) {
       return _buildSorenessAndRecovery(snapshot, score);
+    }
+
+    // 2. Pre / Post workout nutrition
+    if (_matchesAny(norm, const [
+      'truoc tap',
+      'sau tap',
+      'truoc va sau',
+      'pre workout',
+      'post workout',
+      'an gi truoc',
+    ])) {
+      return _buildWorkoutNutrition(snapshot);
     }
 
     // 3. Progressive overload / PR / gym volume
@@ -204,21 +216,117 @@ class HealthCoachAnalyzer {
     return _buildHolisticScoreReport(snapshot, score);
   }
 
-  /// Builds lightweight smart actions to accompany a Gemini Cloud reply.
+  /// Builds smart cards, metrics, actions, and follow-ups grounded in BOTH
+  /// the user prompt and the actual Cloud LLM [replyText] (including optional
+  /// `[[ACTIONS:{...}]]` structured JSON emitted by the Edge Function).
   static ({
+    String cleanReply,
     List<CoachMetricChip> metrics,
+    List<CoachCardItem> cards,
     List<CoachAction> actions,
     List<String> followUps,
   }) inferSupplements({
     required String prompt,
     required HealthSnapshot snapshot,
     required CoachMode mode,
+    String? replyText,
   }) {
+    var cleanReply = (replyText ?? '').trim();
+    final extractedFollowUps = <String>[];
+    final extractedActions = <CoachAction>[];
+
+    // 1. Extract optional structured [[ACTIONS:{...}]] tag from Cloud LLM reply
+    final tagMatch =
+        RegExp(r'\[\[ACTIONS:(\{[\s\S]*?\})\]\]').firstMatch(cleanReply);
+    if (tagMatch != null) {
+      cleanReply = cleanReply.replaceFirst(tagMatch.group(0)!, '').trim();
+      try {
+        final decoded = jsonDecode(tagMatch.group(1)!);
+        if (decoded is Map) {
+          final rawF = decoded['followUps'];
+          if (rawF is List) {
+            for (final item in rawF.take(3)) {
+              final s = item.toString().trim();
+              if (s.isNotEmpty) extractedFollowUps.add(s);
+            }
+          }
+          final rawA = decoded['actions'];
+          if (rawA is List) {
+            for (final item in rawA.take(3)) {
+              if (item is Map) {
+                final a = CoachAction.fromJson(Map<String, dynamic>.from(item));
+                if (a.label.isNotEmpty) extractedActions.add(a);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Match Vietnamese foods & Gym templates actually mentioned in the LLM reply
+    final replyCards = <CoachCardItem>[];
+    final replyActions = <CoachAction>[...extractedActions];
+    if (cleanReply.isNotEmpty) {
+      final matchedFoods =
+          NaturalLogParser.matchFoodsInText(cleanReply, maxItems: 2);
+      for (final m in matchedFoods) {
+        final food = m.item;
+        final act = CoachAction(
+          type: CoachActionType.addFood,
+          label: '+ Thêm ${food.name}',
+          payload: food.id,
+        );
+        replyCards.add(
+          CoachCardItem(
+            title: food.name,
+            subtitle:
+                '${food.servingLabel} · Đạm ${food.proteinG.round()}g · Carb ${food.carbsG.round()}g · Fat ${food.fatG.round()}g',
+            badge: '${food.calories} kcal',
+            kind: 'food',
+            action: act,
+          ),
+        );
+        if (!replyActions.any((a) => a.payload == food.id)) {
+          replyActions.add(act);
+        }
+      }
+
+      if (replyCards.isEmpty) {
+        final normReply = _normalize(cleanReply);
+        for (final tmpl in WorkoutCatalog.defaultGymTemplates) {
+          final shortTitle = _normalize(tmpl.title.split('—').first.trim());
+          if (normReply.contains(shortTitle)) {
+            final act = CoachAction(
+              type: CoachActionType.startGymTemplate,
+              label: 'Bắt đầu ${tmpl.title.split('—').first.trim()}',
+              payload: tmpl.id,
+            );
+            replyCards.add(
+              CoachCardItem(
+                title: tmpl.title,
+                subtitle: '${tmpl.exerciseIds.length} bài tập chuẩn Gym Pro',
+                badge: tmpl.splitTag,
+                kind: 'workout',
+                action: act,
+              ),
+            );
+            if (!replyActions.any((a) => a.payload == tmpl.id)) {
+              replyActions.add(act);
+            }
+            break;
+          }
+        }
+      }
+    }
+
     final draft = analyze(prompt: prompt, snapshot: snapshot, mode: mode);
     return (
+      cleanReply: cleanReply,
       metrics: draft.metrics,
-      actions: draft.actions,
-      followUps: draft.followUps,
+      cards: replyCards.isNotEmpty ? replyCards : draft.cards,
+      actions: replyActions.isNotEmpty ? replyActions : draft.actions,
+      followUps:
+          extractedFollowUps.isNotEmpty ? extractedFollowUps : draft.followUps,
     );
   }
 
@@ -337,6 +445,19 @@ class HealthCoachAnalyzer {
         CoachMetricChip(
           label: 'Sẵn sàng',
           value: r.readinessLabel,
+        ),
+      ],
+      cards: [
+        CoachCardItem(
+          title: tmpl.title,
+          subtitle: '${tmpl.exerciseIds.length} bài · $exNames',
+          badge: tmpl.splitTag,
+          kind: 'workout',
+          action: CoachAction(
+            type: CoachActionType.startGymTemplate,
+            label: 'Bắt đầu ${tmpl.title.split('—').first.trim()} ngay',
+            payload: tmpl.id,
+          ),
         ),
       ],
       actions: [
@@ -474,6 +595,34 @@ class HealthCoachAnalyzer {
         CoachMetricChip(label: 'Đạm thiếu', value: '${proteinLeft}g'),
         CoachMetricChip(label: 'Mục tiêu', value: s.goalModeLabel),
       ],
+      cards: [
+        if (primary != null)
+          CoachCardItem(
+            title: primary.name,
+            subtitle:
+                '${primary.servingLabel} · Đạm ${primary.proteinG.round()}g · Carb ${primary.carbsG.round()}g · Fat ${primary.fatG.round()}g',
+            badge: '${primary.calories} kcal',
+            kind: 'food',
+            action: CoachAction(
+              type: CoachActionType.addFood,
+              label: '+ Thêm ${primary.name}',
+              payload: primary.id,
+            ),
+          ),
+        if (secondary != null)
+          CoachCardItem(
+            title: secondary.name,
+            subtitle:
+                '${secondary.servingLabel} · Đạm ${secondary.proteinG.round()}g · Carb ${secondary.carbsG.round()}g',
+            badge: '${secondary.calories} kcal',
+            kind: 'food',
+            action: CoachAction(
+              type: CoachActionType.addFood,
+              label: '+ Thêm ${secondary.name}',
+              payload: secondary.id,
+            ),
+          ),
+      ],
       actions: [
         if (primary != null)
           CoachAction(
@@ -537,6 +686,20 @@ class HealthCoachAnalyzer {
           value: '${s.fatG.round()}/${s.fatGoalG}g',
         ),
       ],
+      cards: budgetFoods.take(2).map((f) {
+        return CoachCardItem(
+          title: f.name,
+          subtitle:
+              '${f.servingLabel} · Đạm ${f.proteinG.round()}g · Carb ${f.carbsG.round()}g',
+          badge: '${f.calories} kcal',
+          kind: 'food',
+          action: CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ Thêm ${f.name}',
+            payload: f.id,
+          ),
+        );
+      }).toList(),
       actions: [
         if (budgetFoods.isNotEmpty)
           CoachAction(
@@ -572,6 +735,32 @@ class HealthCoachAnalyzer {
         CoachMetricChip(label: 'Trước tập', value: '30g Carb'),
         CoachMetricChip(label: 'Sau tập', value: '30g Đạm', isHighlight: true),
         CoachMetricChip(label: 'Trong tập', value: '+500 ml nước'),
+      ],
+      cards: [
+        CoachCardItem(
+          title: '${preFood.name} (Trước tập)',
+          subtitle:
+              '${preFood.servingLabel} · Carb ${preFood.carbsG.round()}g · Nạp năng lượng nhanh',
+          badge: '${preFood.calories} kcal',
+          kind: 'food',
+          action: CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ ${preFood.name} (Trước tập)',
+            payload: preFood.id,
+          ),
+        ),
+        CoachCardItem(
+          title: '${postFood.name} (Sau tập)',
+          subtitle:
+              '${postFood.servingLabel} · Đạm ${postFood.proteinG.round()}g · Phục hồi cơ',
+          badge: '${postFood.calories} kcal',
+          kind: 'food',
+          action: CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ ${postFood.name} (Sau tập)',
+            payload: postFood.id,
+          ),
+        ),
       ],
       actions: [
         CoachAction(

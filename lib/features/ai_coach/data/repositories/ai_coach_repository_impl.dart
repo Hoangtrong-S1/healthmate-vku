@@ -4,6 +4,7 @@ import 'package:healthmate_vku/core/network/connectivity_service.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/entities/coach_message.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/repositories/ai_coach_repository.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/services/health_coach_analyzer.dart';
+import 'package:healthmate_vku/features/ai_coach/domain/services/natural_log_parser.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
@@ -32,7 +33,30 @@ class AiCoachRepositoryImpl implements AiCoachRepository {
       return const Left(ValidationFailure('Vui lòng nhập câu hỏi của bạn.'));
     }
 
-    // Try Gemini Cloud Edge Function first when online & authenticated.
+    // 0. Instant natural-language quick log (deterministic, works online & offline!)
+    final quickLog = NaturalLogParser.tryParse(
+      prompt: cleanPrompt,
+      snapshot: snapshot,
+    );
+    if (quickLog != null) {
+      return Right(
+        CoachMessage(
+          id: _uuid.v4(),
+          isUser: false,
+          title: quickLog.title,
+          text: quickLog.text,
+          timestamp: DateTime.now(),
+          provider: 'on_device',
+          mode: mode,
+          metrics: quickLog.metrics,
+          cards: quickLog.cards,
+          actions: quickLog.actions,
+          followUps: quickLog.followUps,
+        ),
+      );
+    }
+
+    // 1. Try Gemini Cloud Edge Function first when online & authenticated.
     final client = _supabase;
     if (client != null &&
         client.auth.currentSession != null &&
@@ -68,6 +92,7 @@ class AiCoachRepositoryImpl implements AiCoachRepository {
         if (data is Map && data['reply'] is String) {
           final sup = HealthCoachAnalyzer.inferSupplements(
             prompt: cleanPrompt,
+            replyText: data['reply'] as String,
             snapshot: snapshot,
             mode: mode,
           );
@@ -76,11 +101,12 @@ class AiCoachRepositoryImpl implements AiCoachRepository {
               id: _uuid.v4(),
               isUser: false,
               title: mode.title,
-              text: (data['reply'] as String).trim(),
+              text: sup.cleanReply,
               timestamp: DateTime.now(),
               provider: 'gemini',
               mode: mode,
               metrics: sup.metrics,
+              cards: sup.cards,
               actions: sup.actions,
               followUps: sup.followUps,
             ),
@@ -107,6 +133,7 @@ class AiCoachRepositoryImpl implements AiCoachRepository {
         provider: 'on_device',
         mode: mode,
         metrics: draft.metrics,
+        cards: draft.cards,
         actions: draft.actions,
         followUps: draft.followUps,
       ),

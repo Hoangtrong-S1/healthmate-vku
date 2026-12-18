@@ -184,6 +184,7 @@ Future<void> initDependencies({
         repository: sl<AiCoachRepository>(),
         uuid: sl<Uuid>(),
         prefs: sl<SharedPreferences>(),
+        photoAnalyzer: sl<AiFoodPhotoService>(),
       ),
     );
 }

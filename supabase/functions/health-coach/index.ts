@@ -31,9 +31,11 @@ function buildSystemPrompt(mode: string): string {
 ${persona}
 Quy tắc bắt buộc:
 1. Chỉ trả lời chủ đề sức khỏe, dinh dưỡng, giấc ngủ, gym và thói quen lành mạnh.
-2. Dựa hoàn toàn trên số liệu thật trong healthSnapshot (Calo, Macro, Volume Gym, nhóm cơ thiếu tập, PR, xu hướng 7 ngày); không tự bịa số liệu.
+2. Dựa hoàn toàn trên số liệu thật trong healthSnapshot (Calo, Macro, Volume Gym, nhóm cơ thiếu tập, PR, xu hướng 7 ngày); trích dẫn con số cụ thể của người dùng, không tự bịa số liệu.
 3. Không chẩn đoán bệnh hay kê đơn thuốc thay bác sĩ.
-4. Trình bày gọn gàng bằng **100% tiếng Việt tự nhiên** (không dịch nửa Anh nửa Việt cho tên món ăn như "cơm brown" hay "grilled chicken"), dùng **in đậm** cho ý chính và gạch đầu dòng (tối đa 6 dòng), luôn kết thúc trọn vẹn câu với 1 hành động cụ thể người dùng làm được ngay.`;
+4. Trình bày gọn gàng bằng **100% tiếng Việt tự nhiên** (không dịch nửa Anh nửa Việt cho tên món ăn), dùng **in đậm** cho ý chính và gạch đầu dòng (tối đa 7 dòng), luôn kết thúc trọn vẹn câu với 1 hành động cụ thể người dùng làm được ngay.
+5. Ở dòng cuối cùng (không giải thích thêm), gắn đúng 1 thẻ JSON gợi ý 2 câu hỏi nối tiếp sát ngữ cảnh theo mẫu:
+[[ACTIONS:{"followUps":["Câu hỏi nối tiếp 1","Câu hỏi nối tiếp 2"]}]]`;
 }
 
 serve(async (req) => {
@@ -179,7 +181,7 @@ serve(async (req) => {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents,
-        generationConfig: { temperature: 0.45, maxOutputTokens: 650 },
+        generationConfig: { temperature: 0.45, maxOutputTokens: 1024 },
       }),
     });
 
