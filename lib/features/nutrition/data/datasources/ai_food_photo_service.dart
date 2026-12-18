@@ -1,9 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:healthmate_vku/core/network/connectivity_service.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/platform_mlkit.dart';
 import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:healthmate_vku/features/nutrition/domain/services/nutrition_label_parser.dart';
@@ -80,7 +78,12 @@ class AiFoodPhotoService {
     );
     if (file == null) return null;
 
-    return analyzeImagePath(file.path, fileName: file.name);
+    final bytes = await file.readAsBytes();
+    return analyzeImagePath(
+      file.path,
+      fileName: file.name,
+      imageBytes: bytes,
+    );
   }
 
   static String _detectMimeType(String path) {
@@ -96,6 +99,7 @@ class AiFoodPhotoService {
   Future<FoodPhotoAnalysisResult> analyzeImagePath(
     String imagePath, {
     String? fileName,
+    List<int>? imageBytes,
   }) async {
     final sw = Stopwatch()..start();
 
@@ -105,8 +109,7 @@ class AiFoodPhotoService {
             (_supabase != null && _supabase.auth.currentSession != null));
     if (canCallCloud) {
       try {
-        final file = File(imagePath);
-        final bytes = file.existsSync() ? await file.readAsBytes() : const <int>[];
+        final bytes = imageBytes ?? await readLocalFileBytes(imagePath);
         final b64 = base64Encode(bytes);
         final mimeType = _detectMimeType(fileName ?? imagePath);
 
@@ -158,56 +161,50 @@ class AiFoodPhotoService {
     }
 
     // 2. On-device ML Kit text recognition if the photo contains a menu/label
-    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    if (isMobileMlKitSupported) {
       try {
-        final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
-        try {
-          final recognized =
-              await recognizer.processImage(InputImage.fromFilePath(imagePath));
-          final parsedLabel = NutritionLabelParser.parse(
-            recognized.text,
-            fallbackName: 'Món ăn từ ảnh chụp',
+        final recognizedText = await recognizeTextAtPath(imagePath) ?? '';
+        final parsedLabel = NutritionLabelParser.parse(
+          recognizedText,
+          fallbackName: 'Món ăn từ ảnh chụp',
+        );
+        if (parsedLabel != null) {
+          return FoodPhotoAnalysisResult(
+            facts: NutritionFacts(
+              name: parsedLabel.name,
+              calories: parsedLabel.calories,
+              proteinG: parsedLabel.proteinG,
+              carbsG: parsedLabel.carbsG,
+              fatG: parsedLabel.fatG,
+              source: 'ai',
+            ),
+            provider: 'mlkit_ocr',
+            note: 'Nhận diện thông số trực tiếp từ ảnh trên thiết bị (ML Kit).',
+            elapsedMs: sw.elapsedMilliseconds,
           );
-          if (parsedLabel != null) {
+        }
+        // Try matching any recognized food keyword against our 60+ VN foods
+        final text = recognizedText.trim();
+        if (text.isNotEmpty) {
+          final item = matchCatalogByHint(text);
+          if (item != null) {
             return FoodPhotoAnalysisResult(
               facts: NutritionFacts(
-                name: parsedLabel.name,
-                calories: parsedLabel.calories,
-                proteinG: parsedLabel.proteinG,
-                carbsG: parsedLabel.carbsG,
-                fatG: parsedLabel.fatG,
+                name: item.name,
+                calories: item.calories,
+                proteinG: item.proteinG,
+                carbsG: item.carbsG,
+                fatG: item.fatG,
                 source: 'ai',
               ),
-              provider: 'mlkit_ocr',
-              note: 'Nhận diện thông số trực tiếp từ ảnh trên thiết bị (ML Kit).',
+              provider: 'smart_offline',
+              portionHint: '${item.servingLabel} (${item.servingGrams}g)',
+              confidence: 0.72,
+              note:
+                  'Gợi ý cục bộ từ kho món Việt (kết nối Supabase + Gemini để nhận diện ảnh bằng AI Cloud).',
               elapsedMs: sw.elapsedMilliseconds,
             );
           }
-          // Try matching any recognized food keyword against our 60+ VN foods
-          final text = recognized.text.trim();
-          if (text.isNotEmpty) {
-            final item = matchCatalogByHint(text);
-            if (item != null) {
-              return FoodPhotoAnalysisResult(
-                facts: NutritionFacts(
-                  name: item.name,
-                  calories: item.calories,
-                  proteinG: item.proteinG,
-                  carbsG: item.carbsG,
-                  fatG: item.fatG,
-                  source: 'ai',
-                ),
-                provider: 'smart_offline',
-                portionHint: '${item.servingLabel} (${item.servingGrams}g)',
-                confidence: 0.72,
-                note:
-                    'Gợi ý cục bộ từ kho món Việt (kết nối Supabase + Gemini để nhận diện ảnh bằng AI Cloud).',
-                elapsedMs: sw.elapsedMilliseconds,
-              );
-            }
-          }
-        } finally {
-          await recognizer.close();
         }
       } catch (_) {}
     }
