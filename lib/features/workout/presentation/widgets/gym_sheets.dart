@@ -5,7 +5,7 @@ import 'package:healthmate_vku/features/health_tracking/domain/entities/health_l
 import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
 
-/// Filterable 32-Exercise Library sheet (Search + Muscle Group + Equipment).
+/// Filterable Gym Exercise Library sheet (Search + Muscle Group + Equipment).
 Future<ExerciseItem?> showGymExerciseLibrarySheet(
   BuildContext context, {
   required List<WorkoutLog> history,

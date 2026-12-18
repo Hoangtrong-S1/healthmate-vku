@@ -1,3 +1,4 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +16,9 @@ import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_u
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
+import 'package:healthmate_vku/features/workout/presentation/pages/active_gym_session_page.dart';
 import 'package:healthmate_vku/features/workout/presentation/pages/workout_hub_page.dart';
+import 'package:healthmate_vku/features/workout/presentation/widgets/gym_analytics_section.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
@@ -140,9 +143,35 @@ void main() {
     expect(muscleSets['Ngực'], 2);
   });
 
-  test('WorkoutCatalog provides 30+ Gym exercises and 6 Split Templates', () {
-    expect(WorkoutCatalog.exercises.length, greaterThanOrEqualTo(30));
-    expect(WorkoutCatalog.defaultGymTemplates.length, 6);
+  test(
+      'WorkoutCatalog provides 40+ Gym exercises, 3-step guides & 7 Split Templates',
+      () {
+    expect(WorkoutCatalog.exercises.length, greaterThanOrEqualTo(40));
+    expect(WorkoutCatalog.defaultGymTemplates.length, 7);
+
+    final homeTemplate = WorkoutCatalog.defaultGymTemplates
+        .where((t) => t.id == 'home_dumbbell')
+        .firstOrNull;
+    expect(homeTemplate, isNotNull);
+    expect(homeTemplate!.splitTag, 'Tại nhà');
+    expect(homeTemplate.exerciseIds.length, greaterThanOrEqualTo(5));
+
+    const newIds = [
+      'db_floor_press',
+      'chin_up',
+      'pike_push_up',
+      'wrist_curl',
+      'reverse_wrist_curl',
+      'bulgarian_split_squat',
+      'db_rdl',
+      'seated_calf_raise',
+    ];
+    for (final id in newIds) {
+      final ex = WorkoutCatalog.byId(id);
+      expect(ex.id, id);
+      expect(ex.steps.length, 3);
+      expect(ex.commonMistake, isNotEmpty);
+    }
   });
 
   testWidgets('WorkoutHubPage switches smoothly across Gym, Cardio & Analytics',
@@ -221,5 +250,196 @@ void main() {
       await healthCubit.close();
       await db.close();
     });
+  });
+
+  testWidgets(
+      'ActiveGymSessionPage cycles SetType N/W/D/F, adjusts ±2.5kg, runs Rest Timer & detects PR',
+      (tester) async {
+    ActiveGymSessionResult? sessionResult;
+    final history = [
+      WorkoutLog(
+        id: 'prev1',
+        userId: 'u1',
+        activityType: 'Gym',
+        durationSeconds: 1800,
+        caloriesBurned: 200,
+        note: const WorkoutSessionMeta(
+          mode: 'gym',
+          rpe: 3,
+          routineTitle: 'Home Dumbbell',
+          exercises: [
+            LoggedExerciseDetail(
+              exerciseName: 'Đẩy ngực nằm sàn tạ đơn (DB Floor Press)',
+              muscleGroup: 'Ngực',
+              sets: [
+                ExerciseSetEntry(
+                  setNumber: 1,
+                  reps: 10,
+                  weightKg: 12,
+                  completed: true,
+                ),
+              ],
+            ),
+          ],
+        ).encode(),
+        loggedAt: DateTime(2026, 12, 15, 18, 0),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  sessionResult =
+                      await Navigator.of(context).push<ActiveGymSessionResult>(
+                    MaterialPageRoute(
+                      builder: (_) => ActiveGymSessionPage(
+                        sessionTitle: 'Home Dumbbell',
+                        initialExercises: [
+                          WorkoutCatalog.byId('db_floor_press'),
+                        ],
+                        history: history,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Start'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('12kg × 10'), findsAtLeastNWidgets(2));
+
+    // Cycle SetType: N ('1') -> W -> D -> F -> N ('1')
+    await tester.tap(find.text('1').first);
+    await tester.pump();
+    expect(find.text('W'), findsOneWidget);
+
+    await tester.tap(find.text('W'));
+    await tester.pump();
+    expect(find.text('D'), findsOneWidget);
+
+    await tester.tap(find.text('D'));
+    await tester.pump();
+    expect(find.text('F'), findsOneWidget);
+
+    // Adjust weight by +2.5kg (12 -> 14.5) and -2.5kg -> +2.5kg
+    await tester.tap(find.byIcon(Icons.add).first);
+    await tester.pump();
+    expect(find.text('14.5kg × 10'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.remove).first);
+    await tester.pump();
+    expect(find.text('12kg × 10'), findsAtLeastNWidgets(2));
+
+    await tester.tap(find.byIcon(Icons.add).first);
+    await tester.pump();
+    expect(find.text('14.5kg × 10'), findsOneWidget);
+
+    // Check set completed -> opens Rest Timer bar
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pump();
+    expect(find.textContaining('Nghỉ giữa hiệp:'), findsOneWidget);
+
+    // Extend rest timer (+15s) and Skip ('Bỏ qua')
+    await tester.tap(find.text('+15s'));
+    await tester.pump();
+    await tester.tap(find.text('Bỏ qua'));
+    await tester.pump();
+    expect(find.textContaining('Nghỉ giữa hiệp:'), findsNothing);
+
+    // Finish session -> returns result with new PR badge (14.5kg > 12kg)
+    await tester.tap(find.text('Hoàn tất'));
+    await tester.pumpAndSettle();
+
+    expect(sessionResult, isNotNull);
+    expect(sessionResult!.newPrBadges, isNotEmpty);
+    expect(sessionResult!.newPrBadges.first, contains('PR tạ mới'));
+  });
+
+  testWidgets('GymAnalyticsSection renders 1RM LineChart and PR Trophy Board',
+      (tester) async {
+    final workouts = [
+      WorkoutLog(
+        id: 'w1',
+        userId: 'u1',
+        activityType: 'Gym',
+        durationSeconds: 2400,
+        caloriesBurned: 240,
+        note: const WorkoutSessionMeta(
+          mode: 'gym',
+          rpe: 4,
+          routineTitle: 'Home Dumbbell',
+          exercises: [
+            LoggedExerciseDetail(
+              exerciseName: 'Đẩy ngực nằm sàn tạ đơn (DB Floor Press)',
+              muscleGroup: 'Ngực',
+              sets: [
+                ExerciseSetEntry(
+                  setNumber: 1,
+                  reps: 10,
+                  weightKg: 12,
+                  completed: true,
+                ),
+              ],
+            ),
+          ],
+        ).encode(),
+        loggedAt: DateTime(2026, 12, 14, 18, 0),
+      ),
+      WorkoutLog(
+        id: 'w2',
+        userId: 'u1',
+        activityType: 'Gym',
+        durationSeconds: 2500,
+        caloriesBurned: 260,
+        note: const WorkoutSessionMeta(
+          mode: 'gym',
+          rpe: 4,
+          routineTitle: 'Home Dumbbell',
+          exercises: [
+            LoggedExerciseDetail(
+              exerciseName: 'Đẩy ngực nằm sàn tạ đơn (DB Floor Press)',
+              muscleGroup: 'Ngực',
+              sets: [
+                ExerciseSetEntry(
+                  setNumber: 1,
+                  reps: 10,
+                  weightKg: 15,
+                  completed: true,
+                ),
+              ],
+            ),
+          ],
+        ).encode(),
+        loggedAt: DateTime(2026, 12, 16, 18, 0),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: GymAnalyticsSection(workouts: workouts),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(LineChart), findsOneWidget);
+    expect(find.text('Kỷ lục cá nhân (PR · 1RM Epley)'), findsOneWidget);
+    expect(find.text('Max 15.0 kg'), findsOneWidget);
   });
 }

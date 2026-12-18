@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:healthmate_vku/core/theme/app_colors.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
+import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
 import 'package:healthmate_vku/features/workout/presentation/widgets/gym_sheets.dart';
 
@@ -158,11 +159,13 @@ class _ActiveGymSessionPageState extends State<ActiveGymSessionPage> {
           ),
           FilledButton(
             onPressed: () {
-              final w = double.tryParse(wCtrl.text.trim()) ?? cur.weightKg;
+              final w =
+                  double.tryParse(wCtrl.text.trim().replaceAll(',', '.')) ??
+                      cur.weightKg;
               final r = int.tryParse(rCtrl.text.trim()) ?? cur.reps;
               setState(() {
                 ex.sets[setIdx] = cur.copyWith(
-                  weightKg: w.clamp(0, 500),
+                  weightKg: w.clamp(0.0, 500.0).toDouble(),
                   reps: r.clamp(1, 200),
                 );
               });
@@ -291,11 +294,11 @@ class _ActiveGymSessionPageState extends State<ActiveGymSessionPage> {
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
               children: [
                 if (_exercises.isEmpty)
-                  const Card(
+                  Card(
                     child: Padding(
-                      padding: EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(24),
                       child: Text(
-                        'Chưa có bài tập nào. Bấm "+ Thêm bài tập" bên dưới để chọn từ thư viện 32 bài Gym!',
+                        'Chưa có bài tập nào. Bấm "+ Thêm bài tập" bên dưới để chọn từ thư viện ${WorkoutCatalog.exercises.length} bài Gym!',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -322,7 +325,7 @@ class _ActiveGymSessionPageState extends State<ActiveGymSessionPage> {
                       onAdjustWeight: (sIdx, delta) => setState(() {
                         final s = ex.sets[sIdx];
                         ex.sets[sIdx] = s.copyWith(
-                          weightKg: (s.weightKg + delta).clamp(0, 500),
+                          weightKg: (s.weightKg + delta).clamp(0.0, 500.0).toDouble(),
                         );
                       }),
                       onToggleDone: (sIdx, checked) {

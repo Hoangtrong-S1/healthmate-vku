@@ -37,7 +37,13 @@ class WorkoutHubPage extends StatefulWidget {
 class _WorkoutHubPageState extends State<WorkoutHubPage> {
   static const _activities = ['Chạy bộ', 'Đạp xe', 'Yoga', 'HIIT', 'Gym'];
   static const _historyFilters = ['Tất cả', 'Gym', 'Chạy bộ', 'HIIT', 'Yoga', 'Đạp xe'];
-  static const _splitFilters = ['Tất cả', 'PPL', 'Upper/Lower', 'Full Body'];
+  static const _splitFilters = [
+    'Tất cả',
+    'PPL',
+    'Upper/Lower',
+    'Full Body',
+    'Tại nhà',
+  ];
 
   _HubTab _tab = _HubTab.gym;
   _CardioMode _cardioMode = _CardioMode.stopwatch;
@@ -385,7 +391,7 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
                           ),
                         ),
                         icon: const Icon(Icons.menu_book_rounded, size: 18),
-                        label: const Text('32 bài'),
+                        label: Text('${WorkoutCatalog.exercises.length} bài'),
                       ),
                     ),
                   ],
