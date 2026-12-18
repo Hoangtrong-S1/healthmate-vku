@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -28,14 +29,21 @@ import 'package:healthmate_vku/features/health_tracking/data/repositories/health
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_usecases.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/app_shell_page.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/mlkit_food_scanner_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/nutrition_local_datasource.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/open_food_facts_datasource.dart';
 import 'package:healthmate_vku/features/nutrition/data/repositories/nutrition_repository_impl.dart';
+import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
+import 'package:healthmate_vku/features/nutrition/domain/services/nutrition_label_parser.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/pages/nutrition_page.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
@@ -47,15 +55,82 @@ class _OfflineConn implements ConnectivityService {
   Stream<bool> get onStatusChanged => const Stream.empty();
 }
 
+class _PreviewAiPhotoService extends AiFoodPhotoService {
+  _PreviewAiPhotoService(this._queue) : super(connectivity: _OfflineConn());
+
+  final List<FoodPhotoAnalysisResult> _queue;
+  int _idx = 0;
+
+  @override
+  Future<FoodPhotoAnalysisResult?> captureAndAnalyze({
+    ImageSource source = ImageSource.camera,
+    String? question,
+  }) async {
+    if (_idx >= _queue.length) return null;
+    return _queue[_idx++];
+  }
+}
+
+class _PreviewMlKitScanner extends MlKitFoodScannerService {
+  @override
+  Future<String?> scanBarcodeFromImage({
+    ImageSource source = ImageSource.camera,
+  }) async =>
+      '8935217400058';
+
+  @override
+  Future<NutritionFacts?> scanNutritionLabel({
+    ImageSource source = ImageSource.camera,
+  }) async {
+    const vinamilkOcr = '''
+    Đảm bảo 100% sữa bò tươi nguyên chất
+    Giá trị dinh dưỡng trung bình trong 100 ml
+    Năng lượng / Energy (kcal/100ml): 73,2 kcal
+    Chất đạm / Protein: 3,0 g
+    Chất béo / Fat: 3,5 g
+    Chất béo bão hòa / Saturated Fat: 2,1 g
+    Hydrat cacbon / Carbohydrate: 7,4 g
+    ''';
+    return NutritionLabelParser.parse(
+      vinamilkOcr,
+      fallbackName: 'Sữa tươi Vinamilk 100% (OCR nhãn)',
+    );
+  }
+}
+
+List<String> _resolveMaterialIconFontPaths() {
+  final paths = <String>[];
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+  if (flutterRoot != null && flutterRoot.isNotEmpty) {
+    paths.add(
+      '$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+    );
+  }
+  // Resolve relative to flutter/bin/cache/dart-sdk/bin/dart.exe
+  final exeDir = File(Platform.resolvedExecutable).parent;
+  final cacheDir = exeDir.parent.parent;
+  paths.add(
+    '${cacheDir.path}${Platform.pathSeparator}artifacts${Platform.pathSeparator}material_fonts${Platform.pathSeparator}MaterialIcons-Regular.otf',
+  );
+  paths.add(
+    r'D:\TTTT\.tooling\flutter\bin\cache\artifacts\material_fonts\MaterialIcons-Regular.otf',
+  );
+  paths.add(
+    r'C:\Users\hoang\develop\flutter\bin\cache\artifacts\material_fonts\MaterialIcons-Regular.otf',
+  );
+  return paths;
+}
+
 Future<void> _loadRealFonts() async {
+  final segoeFonts = [
+    r'C:\Windows\Fonts\segoeui.ttf',
+    r'C:\Windows\Fonts\seguisb.ttf',
+    r'C:\Windows\Fonts\segoeuib.ttf',
+  ];
   final fontFiles = <String, List<String>>{
-    'Roboto': [
-      r'C:\Windows\Fonts\segoeui.ttf',
-      r'C:\Windows\Fonts\segoeuib.ttf',
-    ],
-    'MaterialIcons': [
-      r'C:\Users\hoang\develop\flutter\bin\cache\artifacts\material_fonts\MaterialIcons-Regular.otf',
-    ],
+    'Roboto': segoeFonts,
+    'FlutterTest': segoeFonts,
+    'MaterialIcons': _resolveMaterialIconFontPaths(),
   };
 
   for (final entry in fontFiles.entries) {
@@ -67,6 +142,7 @@ Future<void> _loadRealFonts() async {
         final bytes = f.readAsBytesSync();
         loader.addFont(Future.value(ByteData.sublistView(bytes)));
         loaded = true;
+        if (entry.key == 'MaterialIcons') break;
       }
     }
     if (loaded) await loader.load();
@@ -167,6 +243,7 @@ void main() {
     );
 
     final themeCubit = ThemeCubit(prefs);
+    final waterCupCubit = WaterCupCubit(prefs);
 
     // 1. Capture Login Page
     final loginKey = GlobalKey();
@@ -273,6 +350,7 @@ void main() {
           BlocProvider.value(value: themeCubit),
           BlocProvider.value(value: authCubit),
           BlocProvider.value(value: healthCubit),
+          BlocProvider.value(value: waterCupCubit),
           BlocProvider.value(value: nutritionCubit),
           BlocProvider.value(value: coachCubit),
           BlocProvider.value(value: syncCubit),
@@ -317,6 +395,375 @@ void main() {
       await coachCubit.close();
       await syncCubit.close();
       await themeCubit.close();
+      await db.close();
+    });
+  });
+
+  testWidgets('Capture Issue #3 Da Nang catalog & ML Kit OCR/Barcode previews',
+      (tester) async {
+    await tester.runAsync(_loadRealFonts);
+    tester.view.physicalSize = const Size(824, 1784);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await tester.runAsync(SharedPreferences.getInstance);
+    final db = await tester.runAsync(
+      () => AppDatabase.inMemory(factory: databaseFactoryFfi),
+    );
+
+    final authRepo = AuthRepositoryImpl(
+      localDataSource: AuthLocalDataSourceImpl(database: db!, prefs: prefs!),
+      remoteDataSource: const AuthRemoteDataSourceImpl(null),
+    );
+    final authCubit = AuthCubit(
+      getCurrentProfile: GetCurrentProfileUseCase(authRepo),
+      signIn: SignInUseCase(authRepo),
+      signUp: SignUpUseCase(authRepo),
+      continueGuest: ContinueGuestUseCase(authRepo),
+      updateProfile: UpdateProfileUseCase(authRepo),
+      signOut: SignOutUseCase(authRepo),
+    );
+    final healthRepo = HealthRepositoryImpl(
+      localDataSource: HealthLocalDataSource(db),
+      uuid: const Uuid(),
+    );
+    final healthCubit = HealthCubit(
+      repository: healthRepo,
+      getDailySummary: GetDailyHealthSummaryUseCase(healthRepo),
+      addWaterLog: AddWaterLogUseCase(healthRepo),
+      addSleepLog: AddSleepLogUseCase(healthRepo),
+      addWeightLog: AddWeightLogUseCase(healthRepo),
+      addWorkoutLog: AddWorkoutLogUseCase(healthRepo),
+    );
+    final mockOff = OpenFoodFactsDataSource(
+      client: MockClient((req) async {
+        final payload = {
+          'status': 1,
+          'product': {
+            'product_name': 'TH -TRUE MILK pure 180ML x 4',
+            'product_name_vi': 'Sữa TH true milk không đường 180ml',
+            'brands': 'TH True Milk',
+            'nutriments': {
+              'energy-kcal_100g': 60.1,
+              'proteins_100g': 3.0,
+              'carbohydrates_100g': 4.6,
+              'fat_100g': 3.3,
+            },
+          },
+        };
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(payload)),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    final nutritionRepo = NutritionRepositoryImpl(
+      localDataSource: NutritionLocalDataSource(db),
+      openFoodFacts: mockOff,
+      uuid: const Uuid(),
+    );
+    final nutritionCubit = NutritionCubit(
+      repository: nutritionRepo,
+      scanner: _PreviewMlKitScanner(),
+      prefs: prefs,
+    );
+
+    await tester.runAsync(() async {
+      await authCubit.continueOfflineGuest(fullName: 'Sinh viên VKU');
+      final p = authCubit.currentProfile!;
+      await authCubit.saveProfile(p.copyWith(onboardingCompleted: true));
+
+      // Seed Da Nang specialty meals + barcode item
+      final miQuangEch = VietnameseFoodCatalog.items
+          .firstWhere((e) => e.id == 'mi_quang_ech');
+      final banhTrang = VietnameseFoodCatalog.items
+          .firstWhere((e) => e.id == 'banh_trang_cuon_thit_heo');
+      final trungVitLon = VietnameseFoodCatalog.items
+          .firstWhere((e) => e.id == 'trung_vit_lon');
+
+      await nutritionRepo.addMeal(
+        userId: p.id,
+        mealType: MealType.breakfast,
+        facts: miQuangEch.toScaledFacts(1.0),
+      );
+      await nutritionRepo.addMeal(
+        userId: p.id,
+        mealType: MealType.lunch,
+        facts: banhTrang.toScaledFacts(1.0),
+      );
+      await nutritionRepo.addMeal(
+        userId: p.id,
+        mealType: MealType.snack,
+        facts: trungVitLon.toScaledFacts(1.0),
+      );
+      await healthRepo.addWorkoutLog(
+        userId: p.id,
+        activityType: 'Chạy bộ công viên Biển Đông',
+        durationSeconds: 1800,
+        caloriesBurned: 260,
+      );
+      await nutritionCubit.loadTodayMeals(p.id, profile: p);
+    });
+
+    final rootKey = GlobalKey();
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: authCubit),
+          BlocProvider.value(value: healthCubit),
+          BlocProvider.value(value: nutritionCubit),
+        ],
+        child: RepaintBoundary(
+          key: rootKey,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme.copyWith(
+              filledButtonTheme: FilledButtonThemeData(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 50),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: 'Roboto',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            home: Scaffold(
+              appBar: AppBar(
+                title: const Text('Dinh dưỡng & Calo Pro'),
+              ),
+              body: const NutritionPage(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _saveShot(tester, rootKey, '$outDir/issue3_1_nutrition_danang.png');
+
+    // 2. Open Food Picker & select 'Đặc sản Đà Nẵng'
+    await tester.tap(find.text('Kho món Việt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Đặc sản Đà Nẵng'));
+    await _saveShot(tester, rootKey, '$outDir/issue3_2_catalog_danang.png');
+
+    // 3. Tap 'Bún chả cá Đà Nẵng' & scale to 1.5x
+    await tester.tap(find.text('Bún chả cá Đà Nẵng'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.5×'));
+    await _saveShot(tester, rootKey, '$outDir/issue3_3_portion_scaler.png');
+
+    // Close picker sheet
+    Navigator.of(tester.element(find.text('Kho món ăn Việt Nam'))).pop();
+    await tester.pumpAndSettle();
+
+    // 4. Trigger Barcode scan flow -> confirm dialog
+    await tester.runAsync(() => nutritionCubit.scanBarcode());
+    await _saveShot(tester, rootKey, '$outDir/issue3_4_barcode_confirm.png');
+    await tester.tap(find.text('Hủy'));
+    await tester.pumpAndSettle();
+
+    // 5. Trigger OCR scan flow -> confirm dialog
+    await tester.runAsync(() => nutritionCubit.scanLabelOcr());
+    await _saveShot(tester, rootKey, '$outDir/issue3_5_ocr_confirm.png');
+    await tester.tap(find.text('Hủy'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    await tester.runAsync(() async {
+      await authCubit.close();
+      await healthCubit.close();
+      await nutritionCubit.close();
+      await db.close();
+    });
+  });
+
+  testWidgets('Capture Issue #6 AI Vision Online & Offline QA previews',
+      (tester) async {
+    await tester.runAsync(_loadRealFonts);
+    tester.view.physicalSize = const Size(824, 1784);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await tester.runAsync(SharedPreferences.getInstance);
+    final db = await tester.runAsync(
+      () => AppDatabase.inMemory(factory: databaseFactoryFfi),
+    );
+
+    final authRepo = AuthRepositoryImpl(
+      localDataSource: AuthLocalDataSourceImpl(database: db!, prefs: prefs!),
+      remoteDataSource: const AuthRemoteDataSourceImpl(null),
+    );
+    final authCubit = AuthCubit(
+      getCurrentProfile: GetCurrentProfileUseCase(authRepo),
+      signIn: SignInUseCase(authRepo),
+      signUp: SignUpUseCase(authRepo),
+      continueGuest: ContinueGuestUseCase(authRepo),
+      updateProfile: UpdateProfileUseCase(authRepo),
+      signOut: SignOutUseCase(authRepo),
+    );
+    final healthRepo = HealthRepositoryImpl(
+      localDataSource: HealthLocalDataSource(db),
+      uuid: const Uuid(),
+    );
+    final healthCubit = HealthCubit(
+      repository: healthRepo,
+      getDailySummary: GetDailyHealthSummaryUseCase(healthRepo),
+      addWaterLog: AddWaterLogUseCase(healthRepo),
+      addSleepLog: AddSleepLogUseCase(healthRepo),
+      addWeightLog: AddWeightLogUseCase(healthRepo),
+      addWorkoutLog: AddWorkoutLogUseCase(healthRepo),
+    );
+    final nutritionRepo = NutritionRepositoryImpl(
+      localDataSource: NutritionLocalDataSource(db),
+      openFoodFacts: OpenFoodFactsDataSource(),
+      uuid: const Uuid(),
+    );
+
+    final previewPhotoAnalyzer = _PreviewAiPhotoService(const [
+      FoodPhotoAnalysisResult(
+        facts: NutritionFacts(
+          name: 'Bún chả cá Đà Nẵng',
+          calories: 430,
+          proteinG: 26.0,
+          carbsG: 56.0,
+          fatG: 11.0,
+          source: 'ai',
+        ),
+        provider: 'gemini_vision',
+        portionHint: '1 tô (~500g)',
+        confidence: 0.92,
+        note: 'Ít béo, giàu đạm từ chả cá.',
+        elapsedMs: 1180,
+      ),
+      FoodPhotoAnalysisResult(
+        facts: NutritionFacts(
+          name: 'Cơm gà xé Hội An',
+          calories: 580,
+          proteinG: 30.0,
+          carbsG: 72.0,
+          fatG: 18.0,
+          source: 'ai',
+        ),
+        provider: 'smart_offline',
+        portionHint: '1 đĩa (400g)',
+        confidence: 0.75,
+        note: 'Ước tính ngoại tuyến — chỉnh nhanh tên món/calo nếu cần.',
+        elapsedMs: 6,
+      ),
+    ]);
+
+    final nutritionCubit = NutritionCubit(
+      repository: nutritionRepo,
+      scanner: _PreviewMlKitScanner(),
+      photoAnalyzer: previewPhotoAnalyzer,
+      prefs: prefs,
+    );
+
+    await tester.runAsync(() async {
+      await authCubit.continueOfflineGuest(fullName: 'Sinh viên VKU');
+      final p = authCubit.currentProfile!;
+      await authCubit.saveProfile(p.copyWith(onboardingCompleted: true));
+      await nutritionRepo.addMeal(
+        userId: p.id,
+        mealType: MealType.breakfast,
+        facts: const NutritionFacts(
+          name: 'Phở bò tái chín',
+          calories: 480,
+          proteinG: 28.0,
+          carbsG: 58.0,
+          fatG: 14.0,
+          source: 'ai',
+        ),
+      );
+      await nutritionCubit.loadTodayMeals(p.id, profile: p);
+    });
+
+    final rootKey = GlobalKey();
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: authCubit),
+          BlocProvider.value(value: healthCubit),
+          BlocProvider.value(value: nutritionCubit),
+        ],
+        child: RepaintBoundary(
+          key: rootKey,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme.copyWith(
+              filledButtonTheme: FilledButtonThemeData(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 50),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: 'Roboto',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            home: Scaffold(
+              appBar: AppBar(title: const Text('Dinh dưỡng & Calo Pro')),
+              body: const NutritionPage(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Online Cloud Vision (Gemini Vision) confirm & edit dialog
+    await tester.tap(find.text('Chụp ảnh phân tích món ăn AI'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chọn ảnh từ thư viện'));
+    await _saveShot(
+      tester,
+      rootKey,
+      '$outDir/issue6_1_ai_vision_online_confirm.png',
+    );
+    await tester.tap(find.text('Lưu'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 150)),
+    );
+    await tester.pumpAndSettle();
+
+    // 2. Offline Smart Fallback confirm & edit dialog
+    await tester.tap(find.text('Chụp ảnh phân tích món ăn AI'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chọn ảnh từ thư viện'));
+    await _saveShot(
+      tester,
+      rootKey,
+      '$outDir/issue6_2_ai_vision_offline_confirm.png',
+    );
+    await tester.tap(find.text('Lưu'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 150)),
+    );
+    await tester.pumpAndSettle();
+
+    // 3. NutritionPage after saving Online + Offline AI Vision meals
+    await _saveShot(
+      tester,
+      rootKey,
+      '$outDir/issue6_3_ai_vision_saved_meals.png',
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+
+    await tester.runAsync(() async {
+      await authCubit.close();
+      await healthCubit.close();
+      await nutritionCubit.close();
       await db.close();
     });
   });

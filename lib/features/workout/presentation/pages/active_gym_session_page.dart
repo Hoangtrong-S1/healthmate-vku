@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:healthmate_vku/core/theme/app_colors.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
+import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
 import 'package:healthmate_vku/features/workout/presentation/widgets/gym_sheets.dart';
 
@@ -120,64 +121,18 @@ class _ActiveGymSessionPageState extends State<ActiveGymSessionPage> {
 
   Future<void> _editSetDialog(_ActiveExerciseState ex, int setIdx) async {
     final cur = ex.sets[setIdx];
-    final wCtrl = TextEditingController(
-      text: cur.weightKg == cur.weightKg.roundToDouble()
-          ? cur.weightKg.round().toString()
-          : cur.weightKg.toStringAsFixed(1),
-    );
-    final rCtrl = TextEditingController(text: cur.reps.toString());
-
-    await showDialog<void>(
+    final updated = await showDialog<ExerciseSetEntry>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${ex.item.name} — Hiệp ${cur.setNumber}'),
-        content: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: wCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Tạ (kg)'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: rCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Số lần (Reps)'),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final w = double.tryParse(wCtrl.text.trim()) ?? cur.weightKg;
-              final r = int.tryParse(rCtrl.text.trim()) ?? cur.reps;
-              setState(() {
-                ex.sets[setIdx] = cur.copyWith(
-                  weightKg: w.clamp(0, 500),
-                  reps: r.clamp(1, 200),
-                );
-              });
-              Navigator.pop(ctx);
-            },
-            child: const Text('Cập nhật'),
-          ),
-        ],
+      builder: (_) => _EditSetDialog(
+        exerciseName: ex.item.name,
+        entry: cur,
       ),
     );
-
-    Future<void>.delayed(const Duration(milliseconds: 500), () {
-      wCtrl.dispose();
-      rCtrl.dispose();
-    });
+    if (updated != null && mounted) {
+      setState(() {
+        ex.sets[setIdx] = updated;
+      });
+    }
   }
 
   void _finishSession() {
@@ -291,11 +246,11 @@ class _ActiveGymSessionPageState extends State<ActiveGymSessionPage> {
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
               children: [
                 if (_exercises.isEmpty)
-                  const Card(
+                  Card(
                     child: Padding(
-                      padding: EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(24),
                       child: Text(
-                        'Chưa có bài tập nào. Bấm "+ Thêm bài tập" bên dưới để chọn từ thư viện 32 bài Gym!',
+                        'Chưa có bài tập nào. Bấm "+ Thêm bài tập" bên dưới để chọn từ thư viện ${WorkoutCatalog.exercises.length} bài Gym!',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -322,7 +277,7 @@ class _ActiveGymSessionPageState extends State<ActiveGymSessionPage> {
                       onAdjustWeight: (sIdx, delta) => setState(() {
                         final s = ex.sets[sIdx];
                         ex.sets[sIdx] = s.copyWith(
-                          weightKg: (s.weightKg + delta).clamp(0, 500),
+                          weightKg: (s.weightKg + delta).clamp(0.0, 500.0).toDouble(),
                         );
                       }),
                       onToggleDone: (sIdx, checked) {
@@ -688,6 +643,93 @@ class _ExerciseSessionCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _EditSetDialog extends StatefulWidget {
+  const _EditSetDialog({
+    required this.exerciseName,
+    required this.entry,
+  });
+
+  final String exerciseName;
+  final ExerciseSetEntry entry;
+
+  @override
+  State<_EditSetDialog> createState() => _EditSetDialogState();
+}
+
+class _EditSetDialogState extends State<_EditSetDialog> {
+  late final TextEditingController _weightCtrl;
+  late final TextEditingController _repsCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final cur = widget.entry;
+    _weightCtrl = TextEditingController(
+      text: cur.weightKg == cur.weightKg.roundToDouble()
+          ? cur.weightKg.round().toString()
+          : cur.weightKg.toStringAsFixed(1),
+    );
+    _repsCtrl = TextEditingController(text: cur.reps.toString());
+  }
+
+  @override
+  void dispose() {
+    _weightCtrl.dispose();
+    _repsCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cur = widget.entry;
+    return AlertDialog(
+      title: Text('${widget.exerciseName} — Hiệp ${cur.setNumber}'),
+      content: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _weightCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Tạ (kg)'),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: _repsCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Số lần (Reps)'),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final w =
+                double.tryParse(_weightCtrl.text.trim().replaceAll(',', '.')) ??
+                    cur.weightKg;
+            final r = int.tryParse(_repsCtrl.text.trim()) ?? cur.reps;
+            Navigator.pop(
+              context,
+              cur.copyWith(
+                weightKg: w.clamp(0.0, 500.0).toDouble(),
+                reps: r.clamp(1, 200),
+              ),
+            );
+          },
+          child: const Text('Cập nhật'),
+        ),
+      ],
     );
   }
 }

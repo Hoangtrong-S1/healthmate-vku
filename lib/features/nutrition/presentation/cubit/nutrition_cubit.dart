@@ -250,15 +250,29 @@ class NutritionCubit extends Cubit<NutritionState> {
         emit(state.copyWith(isScanning: false));
         return;
       }
+      if (result.isNotFood) {
+        emit(
+          state.copyWith(
+            isScanning: false,
+            clearDraft: true,
+            message: result.note ??
+                'Ảnh này không phải thực phẩm hay đồ uống. Hãy chụp rõ món ăn hơn nhé!',
+          ),
+        );
+        return;
+      }
       final providerTag = result.provider == 'gemini_vision'
-          ? 'Gemini Vision'
-          : (result.provider == 'mlkit_ocr' ? 'ML Kit OCR' : 'AI Ước tính');
+          ? 'Cloud Vision'
+          : (result.provider == 'mlkit_ocr' ? 'ML Kit OCR' : 'Offline Ước tính');
+      final itemsHint = result.items.length > 1
+          ? '\nGồm: ${result.items.map((e) => '${e.name} (${e.calories} kcal)').join(', ')}'
+          : '';
       emit(
         state.copyWith(
           isScanning: false,
           scannedDraft: result.facts,
           message:
-              '[$providerTag] ${result.facts.name} · ~${result.facts.calories} kcal${result.note != null ? "\n${result.note}" : ""}',
+              '[$providerTag] ${result.facts.name} · ~${result.facts.calories} kcal$itemsHint${result.note != null ? "\n${result.note}" : ""}',
         ),
       );
     } catch (e) {

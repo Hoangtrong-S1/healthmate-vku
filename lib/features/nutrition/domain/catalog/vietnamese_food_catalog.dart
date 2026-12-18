@@ -24,6 +24,9 @@ class FoodCatalogItem extends Equatable {
   final double carbsG;
   final double fatG;
 
+  bool get isHighProtein => proteinG >= 20.0;
+  bool get isLowCalorie => calories <= 300;
+
   /// Scales calories & macros by [multiplier] (e.g. 0.5, 1.0, 1.5, 2.0).
   NutritionFacts toScaledFacts(double multiplier) {
     final safe = multiplier.clamp(0.1, 20.0);
@@ -59,6 +62,7 @@ class VietnameseFoodCatalog {
 
   static const List<String> categories = [
     'Tất cả',
+    'Đặc sản Đà Nẵng',
     'Cơm & Bún/Phở',
     'Đạm & Thịt/Trứng',
     'Bánh mì & Sáng',
@@ -68,6 +72,140 @@ class VietnameseFoodCatalog {
   ];
 
   static const List<FoodCatalogItem> items = [
+    // Đặc sản Đà Nẵng & Miền Trung (VKU / Đà Nẵng)
+    FoodCatalogItem(
+      id: 'mi_quang_ech',
+      name: 'Mì Quảng ếch',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 tô',
+      servingGrams: 480,
+      calories: 520,
+      proteinG: 30.0,
+      carbsG: 58.0,
+      fatG: 18.0,
+    ),
+    FoodCatalogItem(
+      id: 'mi_quang_tom_thit',
+      name: 'Mì Quảng tôm thịt trứng cút',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 tô',
+      servingGrams: 460,
+      calories: 540,
+      proteinG: 29.0,
+      carbsG: 60.0,
+      fatG: 20.0,
+    ),
+    FoodCatalogItem(
+      id: 'banh_trang_cuon_thit_heo',
+      name: 'Bánh tráng cuốn thịt heo hai đầu da',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 phần',
+      servingGrams: 360,
+      calories: 560,
+      proteinG: 28.0,
+      carbsG: 52.0,
+      fatG: 26.0,
+    ),
+    FoodCatalogItem(
+      id: 'bun_cha_ca_da_nang',
+      name: 'Bún chả cá Đà Nẵng',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 tô',
+      servingGrams: 500,
+      calories: 430,
+      proteinG: 26.0,
+      carbsG: 56.0,
+      fatG: 11.0,
+    ),
+    FoodCatalogItem(
+      id: 'bun_mam_nem',
+      name: 'Bún mắm nêm thịt quay / tai heo',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 tô',
+      servingGrams: 420,
+      calories: 510,
+      proteinG: 24.0,
+      carbsG: 60.0,
+      fatG: 19.0,
+    ),
+    FoodCatalogItem(
+      id: 'cao_lau_hoi_an',
+      name: 'Cao lầu Hội An',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 tô',
+      servingGrams: 430,
+      calories: 490,
+      proteinG: 23.0,
+      carbsG: 62.0,
+      fatG: 16.0,
+    ),
+    FoodCatalogItem(
+      id: 'banh_xeo_nem_lui',
+      name: 'Bánh xèo & nem lụi miền Trung',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 phần',
+      servingGrams: 320,
+      calories: 610,
+      proteinG: 22.0,
+      carbsG: 56.0,
+      fatG: 33.0,
+    ),
+    FoodCatalogItem(
+      id: 'banh_beo_nam_loc',
+      name: 'Bánh bèo, bánh nậm, bánh lọc',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 đĩa thập cẩm',
+      servingGrams: 260,
+      calories: 340,
+      proteinG: 11.0,
+      carbsG: 54.0,
+      fatG: 9.0,
+    ),
+    FoodCatalogItem(
+      id: 'com_ga_quay_da_nang',
+      name: 'Cơm gà quay da giòn Đà Nẵng',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 đĩa',
+      servingGrams: 430,
+      calories: 670,
+      proteinG: 33.0,
+      carbsG: 74.0,
+      fatG: 27.0,
+    ),
+    FoodCatalogItem(
+      id: 'banh_canh_ruong',
+      name: 'Bánh canh ruộng cá nướng',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 tô',
+      servingGrams: 450,
+      calories: 410,
+      proteinG: 20.0,
+      carbsG: 60.0,
+      fatG: 10.0,
+    ),
+    FoodCatalogItem(
+      id: 'banh_dap_hen_xao',
+      name: 'Bánh đập hến xào',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 phần',
+      servingGrams: 250,
+      calories: 360,
+      proteinG: 16.0,
+      carbsG: 48.0,
+      fatG: 11.5,
+    ),
+    FoodCatalogItem(
+      id: 'ram_cuon_cai',
+      name: 'Ram cuốn cải Đà Nẵng',
+      category: 'Đặc sản Đà Nẵng',
+      servingLabel: '1 phần',
+      servingGrams: 240,
+      calories: 390,
+      proteinG: 13.0,
+      carbsG: 42.0,
+      fatG: 19.0,
+    ),
+
     // Cơm & Bún/Phở
     FoodCatalogItem(
       id: 'com_trang',
@@ -212,6 +350,17 @@ class VietnameseFoodCatalog {
       carbsG: 56.0,
       fatG: 19.0,
     ),
+    FoodCatalogItem(
+      id: 'com_binh_dan_vku',
+      name: 'Cơm bình dân sinh viên VKU (thịt kho & rau)',
+      category: 'Cơm & Bún/Phở',
+      servingLabel: '1 phần',
+      servingGrams: 440,
+      calories: 620,
+      proteinG: 28.0,
+      carbsG: 82.0,
+      fatG: 20.0,
+    ),
 
     // Đạm & Thịt/Trứng
     FoodCatalogItem(
@@ -313,6 +462,17 @@ class VietnameseFoodCatalog {
       carbsG: 0.2,
       fatG: 0.3,
     ),
+    FoodCatalogItem(
+      id: 'trung_vit_lon',
+      name: 'Trứng vịt lộn ăn kèm rau răm',
+      category: 'Đạm & Thịt/Trứng',
+      servingLabel: '1 quả',
+      servingGrams: 70,
+      calories: 182,
+      proteinG: 13.6,
+      carbsG: 4.0,
+      fatG: 12.4,
+    ),
 
     // Bánh mì & Sáng
     FoodCatalogItem(
@@ -391,6 +551,17 @@ class VietnameseFoodCatalog {
       proteinG: 13.0,
       carbsG: 48.0,
       fatG: 10.5,
+    ),
+    FoodCatalogItem(
+      id: 'banh_mi_cha_bo_da_nang',
+      name: 'Bánh mì chả bò Đà Nẵng',
+      category: 'Bánh mì & Sáng',
+      servingLabel: '1 ổ',
+      servingGrams: 185,
+      calories: 440,
+      proteinG: 20.0,
+      carbsG: 52.0,
+      fatG: 17.0,
     ),
 
     // Rau & Trái cây
@@ -507,6 +678,17 @@ class VietnameseFoodCatalog {
       fatG: 3.6,
     ),
     FoodCatalogItem(
+      id: 'sua_dau_nanh_nong',
+      name: 'Sữa đậu nành nóng (ly sinh viên)',
+      category: 'Đồ uống & Sữa',
+      servingLabel: '1 ly 300ml',
+      servingGrams: 300,
+      calories: 140,
+      proteinG: 8.5,
+      carbsG: 15.0,
+      fatG: 5.0,
+    ),
+    FoodCatalogItem(
       id: 'ca_phe_sua_da',
       name: 'Cà phê sữa đá',
       category: 'Đồ uống & Sữa',
@@ -574,6 +756,28 @@ class VietnameseFoodCatalog {
       carbsG: 6.0,
       fatG: 14.0,
     ),
+    FoodCatalogItem(
+      id: 'kem_bo_da_nang',
+      name: 'Kem bơ Đà Nẵng (Chợ Bắc Mỹ An)',
+      category: 'Ăn vặt',
+      servingLabel: '1 ly',
+      servingGrams: 220,
+      calories: 330,
+      proteinG: 5.0,
+      carbsG: 38.0,
+      fatG: 17.5,
+    ),
+    FoodCatalogItem(
+      id: 'che_thai_sau_rieng',
+      name: 'Chè Thái sầu riêng Liên Đà Nẵng',
+      category: 'Ăn vặt',
+      servingLabel: '1 ly',
+      servingGrams: 280,
+      calories: 380,
+      proteinG: 5.5,
+      carbsG: 58.0,
+      fatG: 14.0,
+    ),
   ];
 
   static String _stripDiacritics(String input) {
@@ -591,13 +795,25 @@ class VietnameseFoodCatalog {
   static List<FoodCatalogItem> search({
     String query = '',
     String category = 'Tất cả',
+    bool favoritesOnly = false,
+    bool highProteinOnly = false,
+    bool lowCalorieOnly = false,
+    Set<String> favoriteIds = const {},
   }) {
     final normQuery = _stripDiacritics(query.trim());
+    final tokens = normQuery
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
     return items.where((item) {
       if (category != 'Tất cả' && item.category != category) return false;
-      if (normQuery.isEmpty) return true;
-      return _stripDiacritics(item.name).contains(normQuery) ||
-          _stripDiacritics(item.category).contains(normQuery);
+      if (favoritesOnly && !favoriteIds.contains(item.id)) return false;
+      if (highProteinOnly && !item.isHighProtein) return false;
+      if (lowCalorieOnly && !item.isLowCalorie) return false;
+      if (tokens.isEmpty) return true;
+      final haystack =
+          '${_stripDiacritics(item.name)} ${_stripDiacritics(item.category)}';
+      return tokens.every(haystack.contains);
     }).toList();
   }
 }

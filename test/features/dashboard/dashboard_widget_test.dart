@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:healthmate_vku/core/database/app_database.dart';
 import 'package:healthmate_vku/core/network/connectivity_service.dart';
 import 'package:healthmate_vku/core/theme/app_theme.dart';
+import 'package:healthmate_vku/core/theme/theme_cubit.dart';
 import 'package:healthmate_vku/features/ai_coach/data/repositories/ai_coach_repository_impl.dart';
 import 'package:healthmate_vku/features/ai_coach/presentation/cubit/ai_coach_cubit.dart';
 import 'package:healthmate_vku/features/ai_coach/presentation/pages/ai_coach_page.dart';
@@ -16,7 +17,9 @@ import 'package:healthmate_vku/features/health_tracking/data/datasources/health_
 import 'package:healthmate_vku/features/health_tracking/data/repositories/health_repository_impl.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_usecases.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/dashboard_page.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/pages/profile_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
@@ -35,6 +38,9 @@ void main() {
   late AppDatabase db;
   late AuthCubit authCubit;
   late HealthCubit healthCubit;
+  late HealthRepositoryImpl healthRepo;
+  late WaterCupCubit waterCupCubit;
+  late ThemeCubit themeCubit;
   late AiCoachCubit coachCubit;
 
   setUp(() async {
@@ -55,7 +61,9 @@ void main() {
       signOut: SignOutUseCase(authRepo),
     );
 
-    final healthRepo = HealthRepositoryImpl(
+    waterCupCubit = WaterCupCubit(prefs);
+    themeCubit = ThemeCubit(prefs);
+    healthRepo = HealthRepositoryImpl(
       localDataSource: HealthLocalDataSource(db),
       uuid: const Uuid(),
     );
@@ -85,6 +93,8 @@ void main() {
   tearDown(() async {
     await authCubit.close();
     await healthCubit.close();
+    await waterCupCubit.close();
+    await themeCubit.close();
     await coachCubit.close();
     await db.close();
   });
@@ -96,6 +106,7 @@ void main() {
         providers: [
           BlocProvider.value(value: authCubit),
           BlocProvider.value(value: healthCubit),
+          BlocProvider.value(value: waterCupCubit),
         ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,
@@ -118,6 +129,81 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('250 / 2250 ml'), findsOneWidget);
+  });
+
+  testWidgets('DashboardPage shows 🔥 habit streak computed from SQLite logs',
+      (tester) async {
+    final profile = authCubit.currentProfile!;
+    await tester.runAsync(() async {
+      final now = DateTime.now();
+      for (var daysAgo = 1; daysAgo <= 3; daysAgo++) {
+        await healthRepo.addWaterLog(
+          userId: profile.id,
+          amountMl: profile.dailyWaterGoalMl,
+          loggedAt: DateTime(now.year, now.month, now.day - daysAgo, 12),
+        );
+      }
+      await healthCubit.loadDashboard(profile.id);
+    });
+
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: authCubit),
+          BlocProvider.value(value: healthCubit),
+          BlocProvider.value(value: waterCupCubit),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(body: DashboardPage(onJumpToTab: (_) {})),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('habit-streak-card')), findsOneWidget);
+    expect(find.text('🔥 Chuỗi 3 ngày'), findsOneWidget);
+    expect(find.textContaining('uống thêm để giữ chuỗi'), findsOneWidget);
+    expect(find.text('📝 3 ngày ghi nhật ký'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Choosing a 350 ml cup in Profile updates Dashboard quick-add',
+      (tester) async {
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: authCubit),
+          BlocProvider.value(value: healthCubit),
+          BlocProvider.value(value: waterCupCubit),
+          BlocProvider.value(value: themeCubit),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Scaffold(
+            body: Column(
+              children: [
+                const Expanded(child: ProfilePage()),
+                Expanded(child: DashboardPage(onJumpToTab: (_) {})),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('+250 ml'), findsOneWidget);
+    expect(find.text('+500 ml'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('350 ml'));
+      await tester.pump();
+    });
+    await tester.pumpAndSettle();
+
+    expect(waterCupCubit.state, 350);
+    expect(find.text('+350 ml'), findsOneWidget);
+    expect(find.text('+700 ml'), findsOneWidget);
   });
 
   testWidgets('AiCoachPage responds to quick prompt using grounded user data',

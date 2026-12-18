@@ -7,6 +7,8 @@ import 'package:healthmate_vku/features/auth/domain/entities/user_profile.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_state.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/widgets/health_report_sheet.dart';
 
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key, this.syncSection});
@@ -87,6 +89,8 @@ class ProfilePage extends StatelessWidget {
                     onTap: () => _showGoalsDialog(context, profile),
                   ),
                   const Divider(height: 1),
+                  const _WaterCupTile(),
+                  const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.dark_mode_outlined),
                     title: const Text('Giao diện tối (Dark Mode)'),
@@ -118,6 +122,19 @@ class ProfilePage extends StatelessWidget {
                   ),
                 ),
               ),
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                key: const ValueKey('export-report-tile'),
+                leading: const Icon(Icons.ios_share_rounded),
+                title: const Text('Xem / Sao chép báo cáo sức khỏe 7 ngày'),
+                subtitle: const Text(
+                  'JSON · CSV · Văn bản — sao lưu hoặc gửi tư vấn',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _openWeeklyReport(context, profile),
+              ),
+            ),
             const SizedBox(height: 20),
             OutlinedButton.icon(
               onPressed: () => context.read<AuthCubit>().signOut(),
@@ -135,6 +152,15 @@ class ProfilePage extends StatelessWidget {
         );
       },
     );
+  }
+
+  Future<void> _openWeeklyReport(
+    BuildContext context,
+    UserProfile profile,
+  ) async {
+    final report = await context.read<HealthCubit>().buildWeeklyReport(profile);
+    if (!context.mounted) return;
+    await HealthReportSheet.show(context, report);
   }
 
   Future<void> _showGoalsDialog(
@@ -208,5 +234,53 @@ class ProfilePage extends StatelessWidget {
       calCtrl.dispose();
       sleepCtrl.dispose();
     });
+  }
+}
+
+/// Chọn mức cốc nước mặc định (200 / 250 / 350 ml) cho nút thêm nhanh.
+class _WaterCupTile extends StatelessWidget {
+  const _WaterCupTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final cupMl = context.watch<WaterCupCubit>().state;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.local_drink_outlined,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  'Mức cốc nước mặc định',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<int>(
+              key: const ValueKey('water-cup-selector'),
+              showSelectedIcon: false,
+              segments: [
+                for (final ml in WaterCupCubit.options)
+                  ButtonSegment<int>(value: ml, label: Text('$ml ml')),
+              ],
+              selected: {cupMl},
+              onSelectionChanged: (selection) =>
+                  context.read<WaterCupCubit>().setCupSize(selection.first),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

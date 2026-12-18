@@ -18,6 +18,7 @@ import 'package:healthmate_vku/features/health_tracking/data/repositories/health
 import 'package:healthmate_vku/features/health_tracking/domain/repositories/health_repository.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_usecases.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/mlkit_food_scanner_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/nutrition_local_datasource.dart';
@@ -131,6 +132,9 @@ Future<void> initDependencies({
         addWeightLog: sl<AddWeightLogUseCase>(),
         addWorkoutLog: sl<AddWorkoutLogUseCase>(),
       ),
+    )
+    ..registerFactory<WaterCupCubit>(
+      () => WaterCupCubit(sl<SharedPreferences>()),
     );
 
   // Feature: Nutrition & On-Device ML Kit Scanner
@@ -180,6 +184,7 @@ Future<void> initDependencies({
         repository: sl<AiCoachRepository>(),
         uuid: sl<Uuid>(),
         prefs: sl<SharedPreferences>(),
+        photoAnalyzer: sl<AiFoodPhotoService>(),
       ),
     );
 }

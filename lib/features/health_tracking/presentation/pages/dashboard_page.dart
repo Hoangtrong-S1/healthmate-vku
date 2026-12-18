@@ -3,8 +3,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:healthmate_vku/core/theme/app_colors.dart';
 import 'package:healthmate_vku/features/auth/domain/entities/user_profile.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/domain/services/habit_streak_calculator.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_state.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/cubit/water_cup_cubit.dart';
+import 'package:healthmate_vku/features/health_tracking/presentation/widgets/habit_streak_card.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/widgets/weekly_bar_chart.dart';
 
 class DashboardPage extends StatelessWidget {
@@ -18,6 +21,7 @@ class DashboardPage extends StatelessWidget {
     if (profile == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    final cupMl = context.watch<WaterCupCubit>().state;
 
     return BlocBuilder<HealthCubit, HealthState>(
       builder: (context, state) {
@@ -29,6 +33,11 @@ class DashboardPage extends StatelessWidget {
         final kcalOut = summary?.caloriesBurned ?? 0;
         final weightKg = summary?.latestWeightKg ?? profile.weightKg;
         final pendingSync = summary?.pendingSyncCount ?? 0;
+        final streak = HabitStreakCalculator.fromTrends(
+          waterTrend: state.waterTrend,
+          sleepTrend: state.sleepTrend,
+          waterGoalMl: profile.dailyWaterGoalMl,
+        );
 
         return RefreshIndicator(
           onRefresh: () =>
@@ -37,10 +46,13 @@ class DashboardPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
             children: [
               _GreetingHeader(profile: profile, pendingSync: pendingSync),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              HabitStreakCard(streak: streak),
+              const SizedBox(height: 12),
               _WaterCard(
                 waterMl: waterMl,
                 goalMl: profile.dailyWaterGoalMl,
+                cupMl: cupMl,
                 onQuickAdd: (ml) => context
                     .read<HealthCubit>()
                     .logWater(userId: profile.id, amountMl: ml),
@@ -316,11 +328,13 @@ class _WaterCard extends StatelessWidget {
   const _WaterCard({
     required this.waterMl,
     required this.goalMl,
+    required this.cupMl,
     required this.onQuickAdd,
   });
 
   final int waterMl;
   final int goalMl;
+  final int cupMl;
   final ValueChanged<int> onQuickAdd;
 
   @override
@@ -377,15 +391,15 @@ class _WaterCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => onQuickAdd(250),
-                    child: const Text('+250 ml'),
+                    onPressed: () => onQuickAdd(cupMl),
+                    child: Text('+$cupMl ml'),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => onQuickAdd(500),
-                    child: const Text('+500 ml'),
+                    onPressed: () => onQuickAdd(cupMl * 2),
+                    child: Text('+${cupMl * 2} ml'),
                   ),
                 ),
               ],

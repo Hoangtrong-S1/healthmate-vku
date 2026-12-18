@@ -1,6 +1,9 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:healthmate_vku/core/utils/date_utils.dart';
+import 'package:healthmate_vku/features/auth/domain/entities/user_profile.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/repositories/health_repository.dart';
+import 'package:healthmate_vku/features/health_tracking/domain/services/health_report_exporter.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/usecases/health_usecases.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_state.dart';
 
@@ -134,6 +137,40 @@ class HealthCubit extends Cubit<HealthState> {
     await res.fold(
       (f) async => emit(state.copyWith(errorMessage: f.message)),
       (_) => loadDashboard(userId),
+    );
+  }
+
+  /// Tổng hợp báo cáo sức khỏe [days] ngày gần nhất từ SQLite để xuất/sao chép.
+  Future<WeeklyHealthReport> buildWeeklyReport(
+    UserProfile profile, {
+    int days = 7,
+    DateTime? anchor,
+  }) async {
+    final now = DateTime.now();
+    final summaries = <DailyHealthSummary>[];
+    for (final day in AppDateUtils.lastNDays(days, anchor: anchor ?? now)) {
+      final res = await _getDailySummary(
+        DailySummaryParams(userId: profile.id, date: day),
+      );
+      summaries.add(
+        res.getOrElse(
+          () => DailyHealthSummary(
+            date: day,
+            waterMl: 0,
+            sleepHours: 0,
+            caloriesIntake: 0,
+            workoutMinutes: 0,
+            caloriesBurned: 0,
+            latestWeightKg: null,
+            pendingSyncCount: 0,
+          ),
+        ),
+      );
+    }
+    return WeeklyHealthReport(
+      profile: profile,
+      days: summaries,
+      generatedAt: now,
     );
   }
 

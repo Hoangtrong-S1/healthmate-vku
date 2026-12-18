@@ -298,6 +298,28 @@ class IntervalConfig extends Equatable {
 
 /// Structured session metadata encoded into `workout_logs.note` JSON.
 class WorkoutSessionMeta extends Equatable {
+  static const List<String> historyFilterLabels = [
+    'Tất cả',
+    'Gym',
+    'Cardio',
+    'HIIT',
+  ];
+
+  static bool matchesHistoryFilter(WorkoutLog log, String filter) {
+    if (filter == 'Tất cả') return true;
+    final meta = tryParse(log.note);
+    final isGym = log.activityType == 'Gym' ||
+        meta?.mode == 'gym' ||
+        meta?.mode == 'sets';
+    final isHiit = log.activityType == 'HIIT' || meta?.mode == 'interval';
+    return switch (filter) {
+      'Gym' => isGym,
+      'HIIT' => isHiit,
+      'Cardio' => !isGym && !isHiit,
+      _ => log.activityType == filter,
+    };
+  }
+
   const WorkoutSessionMeta({
     required this.mode,
     required this.rpe,

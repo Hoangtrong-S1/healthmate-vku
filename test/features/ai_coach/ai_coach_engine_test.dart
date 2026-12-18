@@ -4,7 +4,10 @@ import 'package:healthmate_vku/features/ai_coach/data/repositories/ai_coach_repo
 import 'package:healthmate_vku/features/ai_coach/domain/entities/coach_message.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/services/health_coach_analyzer.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/services/health_score_engine.dart';
+import 'package:healthmate_vku/features/ai_coach/domain/services/natural_log_parser.dart';
 import 'package:healthmate_vku/features/ai_coach/presentation/cubit/ai_coach_cubit.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
+import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -167,6 +170,263 @@ void main() {
       await cubit2.clearConversation();
       expect(cubit2.state.messages.length, 1);
       await cubit2.close();
+    });
+
+    test('covers all 10 real-world scenarios across 4 specialist modes with valid actions', () {
+      const scenarios = <(CoachMode, String, CoachActionType?)>[
+        (CoachMode.general, 'Chấm điểm sức khỏe hôm nay', CoachActionType.addWater),
+        (CoachMode.general, 'Xu hướng 7 ngày qua của tôi', CoachActionType.jumpTab),
+        (CoachMode.general, 'Lộ trình giảm mỡ / tăng cơ cho tôi', CoachActionType.jumpTab),
+        (CoachMode.gym, 'Hôm nay tôi nên tập buổi Gym nào?', CoachActionType.startGymTemplate),
+        (CoachMode.gym, 'Phân tích tiến độ tạ & PR của tôi', CoachActionType.startGymTemplate),
+        (CoachMode.gym, 'Ăn gì trước và sau buổi tập Gym?', CoachActionType.addFood),
+        (CoachMode.nutrition, 'Gợi ý bữa ăn tiếp theo hợp Calo', CoachActionType.addFood),
+        (CoachMode.nutrition, 'Kiểm tra lượng Đạm & Macro hôm nay', CoachActionType.addFood),
+        (CoachMode.recovery, 'Tôi cần uống thêm bao nhiêu nước?', CoachActionType.addWater),
+        (CoachMode.recovery, 'Đau mỏi cơ sau tập Gym nên làm gì?', CoachActionType.addWater),
+      ];
+
+      for (final (mode, prompt, expectedAction) in scenarios) {
+        final draft = HealthCoachAnalyzer.analyze(
+          prompt: prompt,
+          snapshot: sampleSnapshot,
+          mode: mode,
+        );
+        expect(draft.title, isNotEmpty, reason: 'Missing title for $prompt');
+        expect(draft.text, isNotEmpty, reason: 'Missing text for $prompt');
+        expect(draft.metrics, isNotEmpty, reason: 'Missing metrics for $prompt');
+        if (expectedAction != null) {
+          expect(
+            draft.actions.any((a) => a.type == expectedAction),
+            isTrue,
+            reason: 'Expected $expectedAction action for "$prompt" ($mode)',
+          );
+        }
+      }
+    });
+  });
+
+  group('NaturalLogParser & Smart AI Coach 2.0', () {
+    test('parses multi-intent natural Vietnamese log (food + water + sleep) in one message', () {
+      final draft = NaturalLogParser.tryParse(
+        prompt: 'Sáng nay ăn 1 tô phở bò, uống 350ml nước và tối qua ngủ 7.5 tiếng',
+        snapshot: sampleSnapshot,
+      );
+      expect(draft, isNotNull);
+      expect(draft!.cards.length, 3);
+      expect(
+        draft.cards.any((c) => c.action?.type == CoachActionType.addWater && c.action?.payload == '350'),
+        isTrue,
+      );
+      expect(
+        draft.cards.any((c) => c.action?.type == CoachActionType.logSleep && c.action!.payload.startsWith('7.5|')),
+        isTrue,
+      );
+      expect(
+        draft.cards.any((c) => c.action?.type == CoachActionType.addFood),
+        isTrue,
+      );
+    });
+
+    test('parses workout + weight logging and does not hijack normal questions', () {
+      final logDraft = NaturalLogParser.tryParse(
+        prompt: 'Mới chạy bộ 25 phút và cân nặng hôm nay 64.5 kg',
+        snapshot: sampleSnapshot,
+      );
+      expect(logDraft, isNotNull);
+      expect(
+        logDraft!.cards.any((c) => c.action?.type == CoachActionType.logWorkout && c.action?.payload == 'Chạy bộ|1500'),
+        isTrue,
+      );
+      expect(
+        logDraft.cards.any((c) => c.action?.type == CoachActionType.logWeight && c.action?.payload == '64.5'),
+        isTrue,
+      );
+
+      // Questions must never be hijacked as logs
+      expect(
+        NaturalLogParser.tryParse(
+          prompt: 'Tôi cần uống thêm bao nhiêu nước?',
+          snapshot: sampleSnapshot,
+        ),
+        isNull,
+      );
+      expect(
+        NaturalLogParser.tryParse(
+          prompt: 'Gợi ý bữa tối hợp calo',
+          snapshot: sampleSnapshot,
+        ),
+        isNull,
+      );
+    });
+
+    test('inferSupplements parses [[ACTIONS:...]] tag and matches dishes mentioned in Cloud reply', () {
+      const llmReply =
+          'Bạn còn dư 1000 kcal nên tối nay ăn **Phở bò** kèm rau xanh rất hợp lý!\n'
+          '[[ACTIONS:{"followUps":["Tối nay có nên ăn thêm chuối không?","Đánh giá giấc ngủ"]}]]';
+      final sup = HealthCoachAnalyzer.inferSupplements(
+        prompt: 'Tối nay ăn gì?',
+        replyText: llmReply,
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+      );
+      expect(sup.cleanReply.contains('[[ACTIONS:'), isFalse);
+      expect(sup.followUps, contains('Tối nay có nên ăn thêm chuối không?'));
+      expect(sup.cards.any((c) => c.title.toLowerCase().contains('phở bò')), isTrue);
+    });
+
+    test('appendFoodPhotoAnalysis produces personalized verdict & half-portion option when over budget', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final cubit = AiCoachCubit(
+        repository: AiCoachRepositoryImpl(
+          connectivity: _OfflineConnectivity(),
+          uuid: const Uuid(),
+        ),
+        uuid: const Uuid(),
+        prefs: prefs,
+      )..loadForUser('u-photo');
+
+      const tightSnapshot = HealthSnapshot(
+        fullName: 'Hoàng Trọng',
+        bmi: 22.3,
+        waterMl: 1500,
+        waterGoalMl: 2200,
+        sleepHours: 7.5,
+        sleepGoalHours: 7.5,
+        caloriesIntake: 1900,
+        calorieGoal: 2100,
+        proteinG: 80,
+        proteinGoalG: 130,
+        workoutMinutes: 30,
+        caloriesBurned: 200,
+      );
+
+      await cubit.appendFoodPhotoAnalysis(
+        result: const FoodPhotoAnalysisResult(
+          facts: NutritionFacts(
+            name: 'Cơm tấm sườn bì chả',
+            calories: 650,
+            proteinG: 32,
+            carbsG: 78,
+            fatG: 22,
+            source: 'ai',
+          ),
+          provider: 'gemini_vision',
+          portionHint: '1 đĩa đầy',
+        ),
+        snapshot: tightSnapshot,
+      );
+
+      final aiReply = cubit.state.messages.last;
+      expect(aiReply.text, contains('vượt ngân sách'));
+      expect(aiReply.cards.length, 2); // Full portion + suggested 1/2 portion
+      expect(aiReply.cards.first.action?.type, CoachActionType.addCustomMeal);
+
+      final key = aiReply.cards.first.action!.actionKey(aiReply.id);
+      cubit.markActionCompleted(key);
+      expect(cubit.state.completedActionKeys.contains(key), isTrue);
+      await cubit.close();
+    });
+
+    test('compares two Vietnamese dishes side-by-side with 1-tap cards', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: 'So sánh phở bò và cơm tấm sườn',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+      );
+      expect(reply.title, contains('So sánh'));
+      expect(reply.cards.length, 2);
+      expect(reply.actions.length, 2);
+    });
+
+    test('looks up exact calories for a single Vietnamese dish', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: '1 tô bún bò Huế bao nhiêu calo?',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+      );
+      expect(reply.title, contains('Dinh dưỡng'));
+      expect(reply.text, contains('kcal'));
+      expect(reply.actions.any((a) => a.type == CoachActionType.addFood), isTrue);
+    });
+
+    test('returns 3-step form guide for specific gym exercise technique queries', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: 'Cách tập Barbell Bench Press đúng kỹ thuật',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.gym,
+      );
+      expect(reply.title, contains('Kỹ thuật'));
+      expect(reply.text, contains('3 bước thực hiện chuẩn'));
+      expect(reply.metrics.any((m) => m.value == 'Ngực'), isTrue);
+    });
+
+    test('honestly clarifies unknown offline questions instead of misrouting to meal advice', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: 'Thời tiết Đà Nẵng hôm nay như thế nào?',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+        cloudSkipReason: 'guest',
+      );
+      expect(reply.title, contains('Chế độ Offline'));
+      expect(reply.text, contains('Chế độ Khách'));
+      expect(
+        reply.actions.any((a) => a.type == CoachActionType.jumpTab && a.payload == '4'),
+        isTrue,
+      );
+    });
+
+    test('inferSupplements parses Cloud addCustomMeal tool actions into rich cards', () {
+      const cloudReply =
+          'Bạn có thể ăn **Salad cá hồi áp chảo** rất giàu Omega-3.\n'
+          '[[ACTIONS:{"followUps":["Ăn tối mấy giờ tốt nhất?"],"actions":[{"type":"addCustomMeal","label":"Lưu Salad cá hồi (420 kcal)","payload":"{\\"name\\":\\"Salad cá hồi áp chảo\\",\\"calories\\":420,\\"proteinG\\":35,\\"carbsG\\":18,\\"fatG\\":22}"}]}]]';
+      final sup = HealthCoachAnalyzer.inferSupplements(
+        prompt: 'Gợi ý món giàu omega 3',
+        replyText: cloudReply,
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+      );
+      expect(sup.cleanReply.contains('[[ACTIONS:'), isFalse);
+      expect(sup.cards.any((c) => c.title == 'Salad cá hồi áp chảo'), isTrue);
+      expect(sup.cards.first.badge, '420 kcal');
+    });
+
+    test('appendFoodPhotoAnalysis rejects not_food cleanly without fake meal cards', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final cubit = AiCoachCubit(
+        repository: AiCoachRepositoryImpl(
+          connectivity: _OfflineConnectivity(),
+          uuid: const Uuid(),
+        ),
+        uuid: const Uuid(),
+        prefs: prefs,
+      )..loadForUser('u-notfood');
+
+      await cubit.appendFoodPhotoAnalysis(
+        result: const FoodPhotoAnalysisResult(
+          facts: NutritionFacts(
+            name: 'Không phải món ăn',
+            calories: 0,
+            proteinG: 0,
+            carbsG: 0,
+            fatG: 0,
+            source: 'ai',
+          ),
+          provider: 'not_food',
+          isNotFood: true,
+          detectedObject: 'Bàn làm việc và bàn phím',
+          note: 'AI nhận thấy ảnh này là "Bàn làm việc và bàn phím", không phải thực phẩm hay đồ uống.',
+        ),
+        snapshot: sampleSnapshot,
+      );
+
+      final aiReply = cubit.state.messages.last;
+      expect(aiReply.title, contains('Không phát hiện món ăn'));
+      expect(aiReply.cards, isEmpty);
+      expect(aiReply.actions, isEmpty);
+      await cubit.close();
     });
   });
 }

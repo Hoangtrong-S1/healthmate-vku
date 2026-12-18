@@ -5,7 +5,7 @@ import 'package:healthmate_vku/features/health_tracking/domain/entities/health_l
 import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
 
-/// Filterable 32-Exercise Library sheet (Search + Muscle Group + Equipment).
+/// Filterable Gym Exercise Library sheet (Search + Muscle Group + Equipment).
 Future<ExerciseItem?> showGymExerciseLibrarySheet(
   BuildContext context, {
   required List<WorkoutLog> history,
@@ -316,101 +316,127 @@ Future<void> showExerciseGuideSheet(
 }
 
 /// Sheet to create a custom Gym Split Template saved in SharedPreferences.
-Future<GymTemplate?> showCreateGymTemplateSheet(BuildContext context) async {
-  final titleCtrl = TextEditingController();
-  final selectedIds = <String>[];
-
-  final created = await showModalBottomSheet<GymTemplate>(
+Future<GymTemplate?> showCreateGymTemplateSheet(BuildContext context) {
+  return showModalBottomSheet<GymTemplate>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.85,
-          minChildSize: 0.55,
-          maxChildSize: 0.94,
-          expand: false,
-          builder: (ctx, scrollCtrl) => Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Tạo mẫu buổi tập Gym riêng',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: titleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tên buổi tập (vd: Ngày Ngực + Tay sau)',
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'Chọn bài tập (${selectedIds.length} đã chọn)',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                Expanded(
-                  child: ListView.builder(
-                    controller: scrollCtrl,
-                    itemCount: WorkoutCatalog.exercises.length,
-                    itemBuilder: (c, i) {
-                      final ex = WorkoutCatalog.exercises[i];
-                      final checked = selectedIds.contains(ex.id);
-                      return CheckboxListTile(
-                        dense: true,
-                        value: checked,
-                        title: Text(ex.name),
-                        subtitle: Text('${ex.muscleGroup} · ${ex.equipment}'),
-                        onChanged: (v) {
-                          setState(() {
-                            if (v ?? false) {
-                              selectedIds.add(ex.id);
-                            } else {
-                              selectedIds.remove(ex.id);
-                            }
-                          });
-                        },
+    builder: (_) => const _CreateGymTemplateSheetContent(),
+  );
+}
+
+class _CreateGymTemplateSheetContent extends StatefulWidget {
+  const _CreateGymTemplateSheetContent();
+
+  @override
+  State<_CreateGymTemplateSheetContent> createState() =>
+      _CreateGymTemplateSheetContentState();
+}
+
+class _CreateGymTemplateSheetContentState
+    extends State<_CreateGymTemplateSheetContent> {
+  late final TextEditingController _titleCtrl;
+  final List<String> _selectedIds = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _titleCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      initialChildSize: 0.85,
+      minChildSize: 0.55,
+      maxChildSize: 0.94,
+      expand: false,
+      builder: (ctx, scrollCtrl) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          4,
+          16,
+          MediaQuery.of(ctx).viewInsets.bottom + 20,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Tạo mẫu buổi tập Gym riêng',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _titleCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Tên buổi tập (vd: Ngày Ngực + Tay sau)',
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Chọn bài tập (${_selectedIds.length} đã chọn)',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: ListView.builder(
+                controller: scrollCtrl,
+                itemCount: WorkoutCatalog.exercises.length,
+                itemBuilder: (c, i) {
+                  final ex = WorkoutCatalog.exercises[i];
+                  final checked = _selectedIds.contains(ex.id);
+                  return CheckboxListTile(
+                    dense: true,
+                    value: checked,
+                    title: Text(ex.name),
+                    subtitle: Text('${ex.muscleGroup} · ${ex.equipment}'),
+                    onChanged: (v) {
+                      setState(() {
+                        if (v ?? false) {
+                          _selectedIds.add(ex.id);
+                        } else {
+                          _selectedIds.remove(ex.id);
+                        }
+                      });
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _selectedIds.isEmpty
+                  ? null
+                  : () {
+                      final title = _titleCtrl.text.trim().isEmpty
+                          ? 'Buổi Gym tự tạo (${_selectedIds.length} bài)'
+                          : _titleCtrl.text.trim();
+                      Navigator.pop(
+                        ctx,
+                        GymTemplate(
+                          id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+                          title: title,
+                          subtitle:
+                              'Mẫu cá nhân · ${_selectedIds.length} bài tập',
+                          splitTag: 'Tự tạo',
+                          exerciseIds: List<String>.from(_selectedIds),
+                          isCustom: true,
+                        ),
                       );
                     },
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: selectedIds.isEmpty
-                      ? null
-                      : () {
-                          final title = titleCtrl.text.trim().isEmpty
-                              ? 'Buổi Gym tự tạo (${selectedIds.length} bài)'
-                              : titleCtrl.text.trim();
-                          Navigator.pop(
-                            ctx,
-                            GymTemplate(
-                              id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
-                              title: title,
-                              subtitle:
-                                  'Mẫu cá nhân · ${selectedIds.length} bài tập',
-                              splitTag: 'Tự tạo',
-                              exerciseIds: List<String>.from(selectedIds),
-                              isCustom: true,
-                            ),
-                          );
-                        },
-                  icon: const Icon(Icons.save_rounded),
-                  label: const Text('Lưu mẫu buổi tập'),
-                ),
-              ],
+              icon: const Icon(Icons.save_rounded),
+              label: const Text('Lưu mẫu buổi tập'),
             ),
-          ),
-        );
-      },
-    ),
-  );
-
-  Future<void>.delayed(const Duration(milliseconds: 500), titleCtrl.dispose);
-  return created;
+          ],
+        ),
+      ),
+    );
+  }
 }

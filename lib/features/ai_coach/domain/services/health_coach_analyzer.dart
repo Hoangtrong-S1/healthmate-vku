@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:healthmate_vku/features/ai_coach/domain/entities/coach_message.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/services/health_score_engine.dart';
+import 'package:healthmate_vku/features/ai_coach/domain/services/natural_log_parser.dart';
 import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.dart';
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
@@ -9,6 +12,7 @@ class CoachReplyDraft {
     required this.title,
     required this.text,
     this.metrics = const [],
+    this.cards = const [],
     this.actions = const [],
     this.followUps = const [],
   });
@@ -16,6 +20,7 @@ class CoachReplyDraft {
   final String title;
   final String text;
   final List<CoachMetricChip> metrics;
+  final List<CoachCardItem> cards;
   final List<CoachAction> actions;
   final List<String> followUps;
 }
@@ -30,6 +35,7 @@ class HealthCoachAnalyzer {
     required String prompt,
     required HealthSnapshot snapshot,
     required CoachMode mode,
+    String? cloudSkipReason,
   }) {
     final norm = _normalize(prompt);
     final score = HealthScoreEngine.evaluate(snapshot);
@@ -60,19 +66,63 @@ class HealthCoachAnalyzer {
       );
     }
 
-    // 1. Pre / Post workout nutrition
-    if (_matchesAny(norm, const [
-      'truoc tap',
-      'sau tap',
-      'truoc va sau',
-      'pre workout',
-      'post workout',
-      'an gi truoc',
-    ])) {
-      return _buildWorkoutNutrition(snapshot);
+    // 0b. Natural-language quick log detection (e.g. "vừa uống 350ml nước và ăn 1 tô phở bò")
+    final parsedLog = NaturalLogParser.tryParse(
+      prompt: prompt,
+      snapshot: snapshot,
+    );
+    if (parsedLog != null) return parsedLog;
+
+    // 0c. Greeting & Assistant Capabilities
+    if (_isGreetingOrHelp(norm)) {
+      return _buildGreetingAndHelp(snapshot, score, cloudSkipReason);
     }
 
-    // 2. DOMS / muscle soreness / recovery / stretching
+    // 0d. Compare 2+ specific dishes OR lookup exact nutrition of a specific dish
+    final mentionedFoods = NaturalLogParser.matchFoodsInText(prompt, maxItems: 3);
+    if (mentionedFoods.length >= 2 &&
+        _matchesAny(norm, const [
+          'so sanh',
+          'hay',
+          'vs',
+          'tot hon',
+          'nen an',
+          'khac nhau',
+          'it calo hon',
+          'nhieu dam hon',
+        ])) {
+      return _buildFoodComparison(
+        mentionedFoods.map((e) => e.item).toList(),
+        snapshot,
+      );
+    }
+    if (mentionedFoods.isNotEmpty &&
+        _matchesAny(norm, const [
+          'bao nhieu',
+          'calo',
+          'dam',
+          'protein',
+          'beo',
+          'map',
+          'carb',
+          'tinh bot',
+          'chat beo',
+          'dinh duong',
+          'co tot',
+          'an duoc khong',
+          'giam can',
+          'tang co',
+        ])) {
+      return _buildSingleFoodLookup(mentionedFoods.first.item, snapshot);
+    }
+
+    // 0e. Specific exercise technique guide from WorkoutCatalog (40+ exercises)
+    final matchedExercise = _matchExerciseInPrompt(norm);
+    if (matchedExercise != null) {
+      return _buildExerciseTechniqueGuide(matchedExercise, snapshot);
+    }
+
+    // 1. DOMS / muscle soreness / recovery / stretching (check before "sau tap" nutrition)
     if (_matchesAny(norm, const [
       'dau moi',
       'nhuc co',
@@ -83,6 +133,18 @@ class HealthCoachAnalyzer {
       'chan thuong nhe',
     ])) {
       return _buildSorenessAndRecovery(snapshot, score);
+    }
+
+    // 2. Pre / Post workout nutrition
+    if (_matchesAny(norm, const [
+      'truoc tap',
+      'sau tap',
+      'truoc va sau',
+      'pre workout',
+      'post workout',
+      'an gi truoc',
+    ])) {
+      return _buildWorkoutNutrition(snapshot);
     }
 
     // 3. Progressive overload / PR / gym volume
@@ -130,7 +192,7 @@ class HealthCoachAnalyzer {
       return _buildMacroAndProteinAdvice(snapshot);
     }
 
-    // 6. Cutting / Bulking / Weight roadmap
+    // 6. Cutting / Bulking / Weight roadmap vs direct BMI/BMR/TDEE calculation
     if (_matchesAny(norm, const [
       'giam mo',
       'giam can',
@@ -139,10 +201,11 @@ class HealthCoachAnalyzer {
       'lo trinh',
       'cutting',
       'bulking',
-      'bmi',
-      'tdee',
     ])) {
       return _buildBodyGoalRoadmap(snapshot);
+    }
+    if (_matchesAny(norm, const ['bmi', 'bmr', 'tdee', 'chi so co the'])) {
+      return _buildBodyMetricsBreakdown(snapshot);
     }
 
     // 7. Meal recommendation / calorie budget / over calories
@@ -191,34 +254,172 @@ class HealthCoachAnalyzer {
       return _buildSleepReadinessAdvice(snapshot, score);
     }
 
-    // 11. Mode-aware fallback or Holistic Health Score analysis
-    if (mode == CoachMode.gym) {
-      return _buildGymWorkoutRecommendation(snapshot, score);
+    // 11. Explicit holistic health summary / priority requests
+    if (_matchesAny(norm, const [
+      'cham diem',
+      'tong quan',
+      'suc khoe',
+      'uu tien',
+      'bao cao',
+      'danh gia',
+      'the trang',
+      'nen lam gi',
+    ])) {
+      return _buildHolisticScoreReport(snapshot, score);
     }
-    if (mode == CoachMode.nutrition) {
-      return _buildMealRecommendation(snapshot, norm);
-    }
-    if (mode == CoachMode.recovery) {
-      return _buildSleepReadinessAdvice(snapshot, score);
-    }
-    return _buildHolisticScoreReport(snapshot, score);
+
+    // 12. Honest, transparent clarification for open-ended questions when Offline
+    // (NEVER misroute unknown questions into a generic meal suggestion!)
+    return _buildHonestOfflineClarification(
+      prompt: prompt,
+      snapshot: snapshot,
+      mode: mode,
+      cloudSkipReason: cloudSkipReason,
+    );
   }
 
-  /// Builds lightweight smart actions to accompany a Gemini Cloud reply.
+  /// Builds smart cards, metrics, actions, and follow-ups grounded in BOTH
+  /// the user prompt and the actual Cloud LLM [replyText] (including optional
+  /// `[[ACTIONS:{...}]]` structured JSON emitted by the Edge Function).
   static ({
+    String cleanReply,
     List<CoachMetricChip> metrics,
+    List<CoachCardItem> cards,
     List<CoachAction> actions,
     List<String> followUps,
   }) inferSupplements({
     required String prompt,
     required HealthSnapshot snapshot,
     required CoachMode mode,
+    String? replyText,
   }) {
+    var cleanReply = (replyText ?? '').trim();
+    final extractedFollowUps = <String>[];
+    final extractedActions = <CoachAction>[];
+
+    // 1. Extract optional structured [[ACTIONS:{...}]] tag from Cloud LLM reply
+    final tagMatch =
+        RegExp(r'\[\[ACTIONS:(\{[\s\S]*?\})\]\]').firstMatch(cleanReply);
+    if (tagMatch != null) {
+      cleanReply = cleanReply.replaceFirst(tagMatch.group(0)!, '').trim();
+      try {
+        final decoded = jsonDecode(tagMatch.group(1)!);
+        if (decoded is Map) {
+          final rawF = decoded['followUps'];
+          if (rawF is List) {
+            for (final item in rawF.take(3)) {
+              final s = item.toString().trim();
+              if (s.isNotEmpty) extractedFollowUps.add(s);
+            }
+          }
+          final rawA = decoded['actions'];
+          if (rawA is List) {
+            for (final item in rawA.take(3)) {
+              if (item is Map) {
+                final a = CoachAction.fromJson(Map<String, dynamic>.from(item));
+                if (a.label.isNotEmpty) extractedActions.add(a);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Build visual cards from Cloud tool-calling actions (including custom meals!)
+    final replyCards = <CoachCardItem>[];
+    final replyActions = <CoachAction>[...extractedActions];
+
+    for (final act in extractedActions) {
+      if (act.type == CoachActionType.addCustomMeal && act.payload.isNotEmpty) {
+        try {
+          final m = jsonDecode(act.payload);
+          if (m is Map) {
+            final name = (m['name'] as String?)?.trim() ?? act.label;
+            final cal = ((m['calories'] as num?) ?? 0).round();
+            final p = ((m['proteinG'] as num?) ?? 0).round();
+            final c = ((m['carbsG'] as num?) ?? 0).round();
+            final f = ((m['fatG'] as num?) ?? 0).round();
+            replyCards.add(
+              CoachCardItem(
+                title: name,
+                subtitle: 'Đạm ${p}g · Carb ${c}g · Fat ${f}g',
+                badge: '$cal kcal',
+                kind: 'food',
+                action: act,
+              ),
+            );
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 3. Match Vietnamese foods & Gym templates actually mentioned in the LLM reply
+    if (cleanReply.isNotEmpty && replyCards.isEmpty) {
+      final matchedFoods =
+          NaturalLogParser.matchFoodsInText(cleanReply, maxItems: 2);
+      for (final m in matchedFoods) {
+        final food = m.item;
+        final act = CoachAction(
+          type: CoachActionType.addFood,
+          label: '+ Thêm ${food.name}',
+          payload: food.id,
+        );
+        replyCards.add(
+          CoachCardItem(
+            title: food.name,
+            subtitle:
+                '${food.servingLabel} · Đạm ${food.proteinG.round()}g · Carb ${food.carbsG.round()}g · Fat ${food.fatG.round()}g',
+            badge: '${food.calories} kcal',
+            kind: 'food',
+            action: act,
+          ),
+        );
+        if (!replyActions.any((a) => a.payload == food.id)) {
+          replyActions.add(act);
+        }
+      }
+
+      if (replyCards.isEmpty) {
+        final normReply = _normalize(cleanReply);
+        for (final tmpl in WorkoutCatalog.defaultGymTemplates) {
+          final shortTitle = _normalize(tmpl.title.split('—').first.trim());
+          if (normReply.contains(shortTitle)) {
+            final act = CoachAction(
+              type: CoachActionType.startGymTemplate,
+              label: 'Bắt đầu ${tmpl.title.split('—').first.trim()}',
+              payload: tmpl.id,
+            );
+            replyCards.add(
+              CoachCardItem(
+                title: tmpl.title,
+                subtitle: '${tmpl.exerciseIds.length} bài tập chuẩn Gym Pro',
+                badge: tmpl.splitTag,
+                kind: 'workout',
+                action: act,
+              ),
+            );
+            if (!replyActions.any((a) => a.payload == tmpl.id)) {
+              replyActions.add(act);
+            }
+            break;
+          }
+        }
+      }
+    }
+
     final draft = analyze(prompt: prompt, snapshot: snapshot, mode: mode);
+    final isClarificationFallback = draft.title.contains('Chế độ Offline');
     return (
-      metrics: draft.metrics,
-      actions: draft.actions,
-      followUps: draft.followUps,
+      cleanReply: cleanReply,
+      metrics: isClarificationFallback ? const [] : draft.metrics,
+      cards: replyCards.isNotEmpty
+          ? replyCards
+          : (isClarificationFallback ? const [] : draft.cards),
+      actions: replyActions.isNotEmpty
+          ? replyActions
+          : (isClarificationFallback ? const [] : draft.actions),
+      followUps:
+          extractedFollowUps.isNotEmpty ? extractedFollowUps : draft.followUps,
     );
   }
 
@@ -337,6 +538,19 @@ class HealthCoachAnalyzer {
         CoachMetricChip(
           label: 'Sẵn sàng',
           value: r.readinessLabel,
+        ),
+      ],
+      cards: [
+        CoachCardItem(
+          title: tmpl.title,
+          subtitle: '${tmpl.exerciseIds.length} bài · $exNames',
+          badge: tmpl.splitTag,
+          kind: 'workout',
+          action: CoachAction(
+            type: CoachActionType.startGymTemplate,
+            label: 'Bắt đầu ${tmpl.title.split('—').first.trim()} ngay',
+            payload: tmpl.id,
+          ),
         ),
       ],
       actions: [
@@ -474,6 +688,34 @@ class HealthCoachAnalyzer {
         CoachMetricChip(label: 'Đạm thiếu', value: '${proteinLeft}g'),
         CoachMetricChip(label: 'Mục tiêu', value: s.goalModeLabel),
       ],
+      cards: [
+        if (primary != null)
+          CoachCardItem(
+            title: primary.name,
+            subtitle:
+                '${primary.servingLabel} · Đạm ${primary.proteinG.round()}g · Carb ${primary.carbsG.round()}g · Fat ${primary.fatG.round()}g',
+            badge: '${primary.calories} kcal',
+            kind: 'food',
+            action: CoachAction(
+              type: CoachActionType.addFood,
+              label: '+ Thêm ${primary.name}',
+              payload: primary.id,
+            ),
+          ),
+        if (secondary != null)
+          CoachCardItem(
+            title: secondary.name,
+            subtitle:
+                '${secondary.servingLabel} · Đạm ${secondary.proteinG.round()}g · Carb ${secondary.carbsG.round()}g',
+            badge: '${secondary.calories} kcal',
+            kind: 'food',
+            action: CoachAction(
+              type: CoachActionType.addFood,
+              label: '+ Thêm ${secondary.name}',
+              payload: secondary.id,
+            ),
+          ),
+      ],
       actions: [
         if (primary != null)
           CoachAction(
@@ -537,6 +779,20 @@ class HealthCoachAnalyzer {
           value: '${s.fatG.round()}/${s.fatGoalG}g',
         ),
       ],
+      cards: budgetFoods.take(2).map((f) {
+        return CoachCardItem(
+          title: f.name,
+          subtitle:
+              '${f.servingLabel} · Đạm ${f.proteinG.round()}g · Carb ${f.carbsG.round()}g',
+          badge: '${f.calories} kcal',
+          kind: 'food',
+          action: CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ Thêm ${f.name}',
+            payload: f.id,
+          ),
+        );
+      }).toList(),
       actions: [
         if (budgetFoods.isNotEmpty)
           CoachAction(
@@ -572,6 +828,32 @@ class HealthCoachAnalyzer {
         CoachMetricChip(label: 'Trước tập', value: '30g Carb'),
         CoachMetricChip(label: 'Sau tập', value: '30g Đạm', isHighlight: true),
         CoachMetricChip(label: 'Trong tập', value: '+500 ml nước'),
+      ],
+      cards: [
+        CoachCardItem(
+          title: '${preFood.name} (Trước tập)',
+          subtitle:
+              '${preFood.servingLabel} · Carb ${preFood.carbsG.round()}g · Nạp năng lượng nhanh',
+          badge: '${preFood.calories} kcal',
+          kind: 'food',
+          action: CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ ${preFood.name} (Trước tập)',
+            payload: preFood.id,
+          ),
+        ),
+        CoachCardItem(
+          title: '${postFood.name} (Sau tập)',
+          subtitle:
+              '${postFood.servingLabel} · Đạm ${postFood.proteinG.round()}g · Phục hồi cơ',
+          badge: '${postFood.calories} kcal',
+          kind: 'food',
+          action: CoachAction(
+            type: CoachActionType.addFood,
+            label: '+ ${postFood.name} (Sau tập)',
+            payload: postFood.id,
+          ),
+        ),
       ],
       actions: [
         CoachAction(
@@ -824,6 +1106,372 @@ class HealthCoachAnalyzer {
         'Hôm nay tôi nên tập buổi Gym nào?',
         'Lộ trình giảm mỡ / tăng cơ cho tôi',
       ],
+    );
+  }
+
+  static bool _isGreetingOrHelp(String norm) {
+    final trimmed = norm.replaceAll(RegExp(r'[!?.]+'), '').trim();
+    if (trimmed.length <= 24 &&
+        const [
+          'hi',
+          'hello',
+          'hey',
+          'chao',
+          'xin chao',
+          'chao ban',
+          'chao ai',
+          'alo',
+          'alo ban',
+        ].contains(trimmed)) {
+      return true;
+    }
+    return _matchesAny(norm, const [
+      'ban la ai',
+      'ban lam duoc gi',
+      'co the giup gi',
+      'huong dan su dung',
+      'giup toi gi',
+    ]);
+  }
+
+  static CoachReplyDraft _buildGreetingAndHelp(
+    HealthSnapshot s,
+    HealthScoreReport r,
+    String? cloudSkipReason,
+  ) {
+    final cloudNote = cloudSkipReason == 'guest'
+        ? '\n\n💡 *Mẹo:* Hiện bạn đang ở **Chế độ Khách (Offline)**. Đăng nhập tài khoản ở tab **Hồ sơ** để mở khóa **Cloud AI & Vision** phân tích tự do mọi câu hỏi và ảnh món ăn nhé!'
+        : '';
+    return CoachReplyDraft(
+      title: 'Xin chào ${s.fullName}! 👋',
+      text:
+          'Mình là **HealthMate AI Coach Pro** — trợ lý sức khỏe cá nhân hóa theo dữ liệu thật của bạn (điểm hôm nay: **${r.totalScore}/100**).\n\n'
+          'Bạn có thể nhờ mình làm ngay:\n'
+          '• **Ghi nhật ký bằng tiếng Việt tự nhiên:** *"Vừa ăn 1 tô phở bò, uống 350ml nước"* hoặc *"Tối qua ngủ 7.5 tiếng"*.\n'
+          '• **Tra cứu & so sánh món ăn:** *"1 tô bún bò bao nhiêu calo?"* hoặc *"So sánh phở bò và cơm tấm"*.\n'
+          '• **Hướng dẫn kỹ thuật 40+ bài Gym:** *"Cách tập Bench Press"* hoặc *"Kỹ thuật Squat chuẩn"*.\n'
+          '• **Gửi ảnh bữa ăn (📷):** phân tích Kcal/Macro, trả lời câu hỏi theo ảnh và lưu 1 chạm!$cloudNote',
+      metrics: [
+        CoachMetricChip(
+          label: 'Điểm hôm nay',
+          value: '${r.totalScore}/100',
+          isHighlight: true,
+        ),
+        CoachMetricChip(
+          label: 'Còn lại',
+          value: '${(s.calorieGoal - s.caloriesIntake).clamp(0, 9999)} kcal',
+        ),
+      ],
+      actions: cloudSkipReason == 'guest'
+          ? const [
+              CoachAction(
+                type: CoachActionType.jumpTab,
+                label: 'Đăng nhập bật Cloud AI',
+                payload: '4',
+              ),
+            ]
+          : const [],
+      followUps: const [
+        'Chấm điểm sức khỏe hôm nay',
+        'So sánh phở bò và bún bò Huế',
+        'Cách tập Bench Press chuẩn kỹ thuật',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildFoodComparison(
+    List<FoodCatalogItem> foods,
+    HealthSnapshot s,
+  ) {
+    final a = foods[0];
+    final b = foods[1];
+    final isCutting = _normalize(s.goalModeLabel).contains('giam');
+    final kcalLeft = s.calorieGoal - s.caloriesIntake;
+
+    final FoodCatalogItem winner;
+    final String reason;
+    if (isCutting) {
+      winner = a.calories <= b.calories ? a : b;
+      reason =
+          'ít năng lượng hơn (${winner.calories} kcal), dễ giữ thâm hụt cho mục tiêu **${s.goalModeLabel}**';
+    } else {
+      winner = a.proteinG >= b.proteinG ? a : b;
+      reason =
+          'giàu đạm hơn (**${winner.proteinG.round()}g đạm**), hỗ trợ phục hồi & tăng cơ tốt hơn';
+    }
+
+    CoachCardItem cardFor(FoodCatalogItem f) {
+      final act = CoachAction(
+        type: CoachActionType.addFood,
+        label: '+ Thêm ${f.name}',
+        payload: f.id,
+      );
+      return CoachCardItem(
+        title: f.name,
+        subtitle:
+            '${f.servingLabel} · Đạm ${f.proteinG.round()}g · Carb ${f.carbsG.round()}g · Fat ${f.fatG.round()}g',
+        badge: '${f.calories} kcal',
+        kind: 'food',
+        action: act,
+      );
+    }
+
+    final cardA = cardFor(a);
+    final cardB = cardFor(b);
+
+    return CoachReplyDraft(
+      title: 'So sánh: ${a.name} vs ${b.name}',
+      text: 'So sánh nhanh 2 món theo ngân sách còn lại hôm nay (**$kcalLeft kcal**):\n'
+          '• **${a.name} (${a.servingLabel}):** **${a.calories} kcal** · Đạm ${a.proteinG.round()}g · Carb ${a.carbsG.round()}g · Fat ${a.fatG.round()}g.\n'
+          '• **${b.name} (${b.servingLabel}):** **${b.calories} kcal** · Đạm ${b.proteinG.round()}g · Carb ${b.carbsG.round()}g · Fat ${b.fatG.round()}g.\n\n'
+          '✅ **Khuyến nghị cho bạn:** Chọn **${winner.name}** vì $reason.',
+      metrics: [
+        CoachMetricChip(
+          label: a.name.split('(').first.trim(),
+          value: '${a.calories} kcal',
+          isHighlight: winner.id == a.id,
+        ),
+        CoachMetricChip(
+          label: b.name.split('(').first.trim(),
+          value: '${b.calories} kcal',
+          isHighlight: winner.id == b.id,
+        ),
+      ],
+      cards: [cardA, cardB],
+      actions: [cardA.action!, cardB.action!],
+      followUps: const [
+        'Kiểm tra lượng Đạm & Macro hôm nay',
+        'Gợi ý bữa ăn tiếp theo hợp Calo',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildSingleFoodLookup(
+    FoodCatalogItem food,
+    HealthSnapshot s,
+  ) {
+    final kcalLeftBefore = s.calorieGoal - s.caloriesIntake;
+    final kcalLeftAfter = kcalLeftBefore - food.calories;
+    final fitLine = kcalLeftAfter >= 0
+        ? '✅ **Hợp ngân sách hôm nay:** Ăn xong bạn vẫn còn **$kcalLeftAfter kcal**.'
+        : '⚠️ **Sẽ vượt khoảng ${kcalLeftAfter.abs()} kcal** so với mục tiêu hôm nay — bạn có thể ăn nửa khẩu phần (~${(food.calories * 0.5).round()} kcal) hoặc bù bằng vận động nhẹ.';
+    final proteinLine = food.proteinG >= 22
+        ? '💪 Lượng đạm tốt (**${food.proteinG.round()}g**), phù hợp người tập luyện.'
+        : '🥗 Lượng đạm trung bình (**${food.proteinG.round()}g**), có thể ăn kèm thêm 1–2 quả trứng luộc nếu cần tăng đạm.';
+
+    final addAct = CoachAction(
+      type: CoachActionType.addFood,
+      label: '+ Thêm ${food.name}',
+      payload: food.id,
+    );
+
+    return CoachReplyDraft(
+      title: 'Dinh dưỡng: ${food.name}',
+      text: 'Thông số chuẩn cho **1 khẩu phần ${food.name}** (${food.servingLabel} ~${food.servingGrams}g):\n'
+          '• **Năng lượng:** **${food.calories} kcal**\n'
+          '• **Macro:** Đạm **${food.proteinG.round()}g** · Carb **${food.carbsG.round()}g** · Chất béo **${food.fatG.round()}g**\n'
+          '• $proteinLine\n'
+          '• $fitLine',
+      metrics: [
+        CoachMetricChip(
+          label: 'Năng lượng',
+          value: '${food.calories} kcal',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Đạm', value: '${food.proteinG.round()}g'),
+        CoachMetricChip(label: 'Carb', value: '${food.carbsG.round()}g'),
+      ],
+      cards: [
+        CoachCardItem(
+          title: food.name,
+          subtitle:
+              '${food.servingLabel} · Đạm ${food.proteinG.round()}g · Carb ${food.carbsG.round()}g · Fat ${food.fatG.round()}g',
+          badge: '${food.calories} kcal',
+          kind: 'food',
+          action: addAct,
+        ),
+      ],
+      actions: [addAct],
+      followUps: [
+        'So sánh ${food.name} và cơm ức gà',
+        'Kiểm tra lượng Đạm & Macro hôm nay',
+      ],
+    );
+  }
+
+  static ExerciseItem? _matchExerciseInPrompt(String normPrompt) {
+    ExerciseItem? best;
+    int bestScore = 0;
+
+    for (final ex in WorkoutCatalog.exercises) {
+      final normName = _normalize(ex.name);
+      final parenMatch = RegExp(r'\(([^)]+)\)').firstMatch(normName);
+      final engName = parenMatch?.group(1)?.trim() ?? '';
+      final viName = normName.replaceAll(RegExp(r'\([^)]*\)'), '').trim();
+      final idPhrase = ex.id.replaceAll('_', ' ');
+
+      var score = 0;
+      if (engName.length >= 4 && normPrompt.contains(engName)) {
+        score = 120 + engName.length;
+      } else if (viName.length >= 4 && normPrompt.contains(viName)) {
+        score = 115 + viName.length;
+      } else if (idPhrase.length >= 4 && normPrompt.contains(idPhrase)) {
+        score = 110 + idPhrase.length;
+      } else if (engName.isNotEmpty) {
+        final engWords = engName.split(' ').where((w) => w.length >= 4).toList();
+        if (engWords.length >= 2 &&
+            engWords.every((w) => normPrompt.contains(w))) {
+          score = 95 + engWords.length * 10;
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = ex;
+      }
+    }
+    return bestScore >= 95 ? best : null;
+  }
+
+  static CoachReplyDraft _buildExerciseTechniqueGuide(
+    ExerciseItem ex,
+    HealthSnapshot s,
+  ) {
+    final stepsText = ex.steps.isNotEmpty
+        ? ex.steps
+            .asMap()
+            .entries
+            .map((e) => '${e.key + 1}. ${e.value}')
+            .join('\n')
+        : '• Giữ lưng thẳng, siết cơ core, kiểm soát nhịp tạ xuống chậm 2 giây và đẩy lên dứt khoát.';
+    final mistakeLine = ex.commonMistake.isNotEmpty
+        ? '\n\n⚠️ **Lỗi hay gặp cần tránh:** ${ex.commonMistake}'
+        : '';
+
+    return CoachReplyDraft(
+      title: 'Kỹ thuật: ${ex.name.split('(').first.trim()}',
+      text: '**${ex.name}** — Nhóm cơ chính: **${ex.muscleGroup}**'
+          '${ex.secondaryMuscles.isNotEmpty ? " (phụ: ${ex.secondaryMuscles})" : ""} · Dụng cụ: **${ex.equipment}**.\n'
+          '${ex.description}\n\n'
+          '**3 bước thực hiện chuẩn:**\n$stepsText$mistakeLine',
+      metrics: [
+        CoachMetricChip(
+          label: 'Nhóm cơ',
+          value: ex.muscleGroup,
+          isHighlight: true,
+        ),
+        CoachMetricChip(
+          label: 'Gợi ý',
+          value: '${ex.defaultSets}×${ex.defaultReps}',
+        ),
+        CoachMetricChip(label: 'Dụng cụ', value: ex.equipment),
+      ],
+      actions: const [
+        CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Mở thư viện Tập luyện',
+          payload: '2',
+        ),
+      ],
+      followUps: const [
+        'Hôm nay tôi nên tập buổi Gym nào?',
+        'Làm sao tăng tạ an toàn (Progressive Overload)?',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildBodyMetricsBreakdown(HealthSnapshot s) {
+    final bmi = s.bmi;
+    final String bmiClass;
+    if (bmi < 18.5) {
+      bmiClass = 'Thiếu cân (gợi ý tăng cơ sạch)';
+    } else if (bmi < 23.0) {
+      bmiClass = 'Bình thường chuẩn Châu Á ✅';
+    } else if (bmi < 25.0) {
+      bmiClass = 'Thừa cân nhẹ (nên cắt mỡ nhẹ 250–350 kcal)';
+    } else {
+      bmiClass = 'Thừa cân (nên tạo thâm hụt calo đều & tập kết hợp)';
+    }
+
+    final estBmr = (10 * s.weightKg + 6.25 * s.heightCm - 5 * 21 + 5).round();
+    final estTdee = (estBmr * 1.45).round();
+    final idealMin = (18.5 * (s.heightCm / 100) * (s.heightCm / 100)).round();
+    final idealMax = (22.9 * (s.heightCm / 100) * (s.heightCm / 100)).round();
+
+    return CoachReplyDraft(
+      title: 'Phân tích Chỉ số BMI · BMR · TDEE',
+      text: 'Tính toán theo hồ sơ hiện tại (**${s.weightKg.toStringAsFixed(1)} kg**, **${s.heightCm.round()} cm**):\n'
+          '• **BMI:** **${bmi.toStringAsFixed(1)}** — $bmiClass.\n'
+          '• **Cân nặng lý tưởng (WHO Châu Á):** khoảng **$idealMin – $idealMax kg**.\n'
+          '• **BMR ước tính (Mifflin-St Jeor):** ~**$estBmr kcal/ngày** (năng lượng duy trì cơ thể khi nghỉ).\n'
+          '• **TDEE ước tính:** ~**$estTdee kcal/ngày** · Mục tiêu đang đặt: **${s.calorieGoal} kcal/ngày** (${s.goalModeLabel}).',
+      metrics: [
+        CoachMetricChip(
+          label: 'BMI',
+          value: bmi.toStringAsFixed(1),
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'BMR', value: '$estBmr kcal'),
+        CoachMetricChip(label: 'TDEE', value: '~$estTdee kcal'),
+      ],
+      actions: const [
+        CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Mở máy tính BMR/TDEE',
+          payload: '1',
+        ),
+      ],
+      followUps: const [
+        'Lộ trình giảm mỡ / tăng cơ cho tôi',
+        'Gợi ý bữa ăn tiếp theo hợp Calo',
+      ],
+    );
+  }
+
+  static CoachReplyDraft _buildHonestOfflineClarification({
+    required String prompt,
+    required HealthSnapshot snapshot,
+    required CoachMode mode,
+    String? cloudSkipReason,
+  }) {
+    final shortPrompt =
+        prompt.length > 70 ? '${prompt.substring(0, 70)}...' : prompt;
+    final String statusExplain;
+    final actions = <CoachAction>[];
+
+    if (cloudSkipReason == 'guest') {
+      statusExplain =
+          'Hiện bạn đang dùng **Chế độ Khách (Offline)** nên Cloud AI chưa được kích hoạt cho câu hỏi mở tự do.\n'
+          '• Hãy nhấn nút **Đăng nhập bật Cloud AI** bên dưới (tab Hồ sơ) để hỏi đáp tự do mọi câu hỏi và phân tích ảnh món ăn bằng **Cloud AI Vision**!';
+      actions.add(
+        const CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Đăng nhập bật Cloud AI',
+          payload: '4',
+        ),
+      );
+    } else if (cloudSkipReason == 'offline') {
+      statusExplain =
+          'Thiết bị đang **không có kết nối mạng**, nên mình đang chạy bằng **AI Ngoại tuyến (On-Device)**.';
+    } else if (cloudSkipReason == 'cloud_busy') {
+      statusExplain =
+          'Máy chủ **Cloud AI đang tạm bận hoặc phản hồi chậm**, nên mình tự chuyển sang chế độ ngoại tuyến để không bị treo.';
+    } else {
+      statusExplain =
+          'Hiện mình đang chạy ở **Chế độ Ngoại tuyến (On-Device)** nên chỉ hỗ trợ chính xác các chủ đề sức khỏe đã tích hợp sẵn.';
+    }
+
+    return CoachReplyDraft(
+      title: 'Chế độ Offline · Chưa hiểu rõ yêu cầu',
+      text: 'Mình đã nhận câu hỏi: *"$shortPrompt"*.\n\n'
+          '$statusExplain\n\n'
+          'Ngay cả khi Offline, mình vẫn xử lý chuẩn các yêu cầu sau — bạn thử bấm gợi ý hoặc hỏi cụ thể hơn nhé:\n'
+          '• **Tra cứu / so sánh món ăn:** *"1 tô bún bò bao nhiêu calo?"*, *"So sánh phở bò và cơm tấm"*\n'
+          '• **Ghi nhật ký tự nhiên:** *"Ăn 1 đĩa cơm tấm và uống 400ml nước"*\n'
+          '• **Kỹ thuật 40+ bài Gym:** *"Cách tập Bench Press"*, *"Kỹ thuật Squat"*\n'
+          '• **Phân tích dữ liệu của bạn:** điểm sức khỏe, lượng đạm/calo, lịch tập hôm nay, giấc ngủ.',
+      actions: actions,
+      followUps: mode.quickPrompts.take(3).toList(),
     );
   }
 
