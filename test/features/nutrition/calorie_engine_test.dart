@@ -51,6 +51,7 @@ class _StubAiFoodPhotoService extends AiFoodPhotoService {
   @override
   Future<FoodPhotoAnalysisResult?> captureAndAnalyze({
     ImageSource source = ImageSource.camera,
+    String? question,
   }) async =>
       stubbedResult;
 }

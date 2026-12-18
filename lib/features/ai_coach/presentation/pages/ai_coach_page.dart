@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -13,6 +14,7 @@ import 'package:healthmate_vku/features/health_tracking/domain/entities/health_l
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_state.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/app_shell_page.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
 import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
@@ -34,6 +36,8 @@ class _AiCoachPageState extends State<AiCoachPage> {
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   bool _scoreExpanded = false;
+  PickedFoodPhoto? _stagedPhoto;
+  String? _stagedPhotoLabel;
 
   @override
   void initState() {
@@ -171,10 +175,27 @@ class _AiCoachPageState extends State<AiCoachPage> {
     final snapshot = _buildRichSnapshot(healthState, nutritionState);
     if (snapshot == null) return;
 
+    final staged = _stagedPhoto;
+    final stagedLabel = _stagedPhotoLabel ?? 'Ảnh món ăn';
     _inputCtrl.clear();
-    if (_scoreExpanded && text.trim().isNotEmpty) {
+    if (_scoreExpanded && (text.trim().isNotEmpty || staged != null)) {
       setState(() => _scoreExpanded = false);
     }
+
+    if (staged != null) {
+      setState(() {
+        _stagedPhoto = null;
+        _stagedPhotoLabel = null;
+      });
+      context.read<AiCoachCubit>().sendPhotoWithQuestion(
+            photo: staged,
+            question: text,
+            snapshot: snapshot,
+            sourceLabel: stagedLabel,
+          );
+      return;
+    }
+
     context.read<AiCoachCubit>().sendMessage(prompt: text, snapshot: snapshot);
   }
 
@@ -249,7 +270,14 @@ class _AiCoachPageState extends State<AiCoachPage> {
       ),
     );
     if (!mounted || source == null) return;
-    await coachCubit.sendFoodPhoto(source: source, snapshot: snapshot);
+    final picked = await coachCubit.pickPhotoForChat(source);
+    if (!mounted || picked == null) return;
+    setState(() {
+      _stagedPhoto = picked;
+      _stagedPhotoLabel = source == ImageSource.camera
+          ? 'Ảnh chụp trực tiếp'
+          : 'Ảnh từ thư viện';
+    });
   }
 
   MealType _mealTypeForCurrentHour() {
@@ -573,6 +601,55 @@ class _AiCoachPageState extends State<AiCoachPage> {
               ),
             ),
 
+            // 2b. Compact Cloud AI vs Offline Guest indicator (tap to sign in)
+            if (!context.read<AiCoachCubit>().isCloudSessionActive)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                child: InkWell(
+                  onTap: () => AppShellPage.jumpToTab(context, 4),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.calories.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.calories.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.cloud_off_rounded,
+                          size: 14,
+                          color: AppColors.calories,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'AI Ngoại tuyến (Chế độ Khách) · Nhấn để đăng nhập bật Cloud AI & Vision',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: AppColors.calories,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: AppColors.calories,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
             // 3. Conversation Feed OR Spacious Hero Welcome Hub
             Expanded(
               child: state.isFreshConversation && !state.isThinking
@@ -610,7 +687,7 @@ class _AiCoachPageState extends State<AiCoachPage> {
                     ),
             ),
 
-            // 4. Modern Multimodal Pill Chat Composer
+            // 4. Modern Multimodal Pill Chat Composer (with staged photo preview)
             SafeArea(
               top: false,
               child: Container(
@@ -623,51 +700,134 @@ class _AiCoachPageState extends State<AiCoachPage> {
                     ),
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: 'Gửi ảnh món ăn để AI phân tích',
-                      onPressed: state.isThinking ? null : _pickPhotoAndAnalyze,
-                      style: IconButton.styleFrom(
-                        backgroundColor:
-                            accent.withValues(alpha: 0.12),
-                        foregroundColor: accent,
-                      ),
-                      icon: const Icon(Icons.add_a_photo_outlined, size: 20),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: TextField(
-                        controller: _inputCtrl,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: _send,
-                        decoration: InputDecoration(
-                          hintText: state.mode.shortHint,
-                          isDense: true,
-                          filled: true,
-                          fillColor: theme.colorScheme.surfaceContainerHighest
-                              .withValues(alpha: 0.45),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide.none,
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 11,
+                    if (_stagedPhoto != null) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: accent.withValues(alpha: 0.3),
                           ),
                         ),
+                        child: Row(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.memory(
+                                Uint8List.fromList(_stagedPhoto!.bytes),
+                                width: 40,
+                                height: 40,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  width: 40,
+                                  height: 40,
+                                  color: accent.withValues(alpha: 0.2),
+                                  child: Icon(
+                                    Icons.image_rounded,
+                                    size: 20,
+                                    color: accent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _stagedPhotoLabel ?? 'Ảnh đã đính kèm',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Nhập câu hỏi kèm ảnh hoặc bấm Gửi để phân tích ngay',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Bỏ ảnh đính kèm',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setState(() {
+                                _stagedPhoto = null;
+                                _stagedPhotoLabel = null;
+                              }),
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton.filled(
-                      onPressed: state.isThinking
-                          ? null
-                          : () => _send(_inputCtrl.text),
-                      style: IconButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+                    ],
+                    Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Gửi ảnh món ăn để AI phân tích',
+                          onPressed:
+                              state.isThinking ? null : _pickPhotoAndAnalyze,
+                          style: IconButton.styleFrom(
+                            backgroundColor: accent.withValues(alpha: 0.12),
+                            foregroundColor: accent,
+                          ),
+                          icon:
+                              const Icon(Icons.add_a_photo_outlined, size: 20),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: TextField(
+                            controller: _inputCtrl,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: _send,
+                            decoration: InputDecoration(
+                              hintText: _stagedPhoto != null
+                                  ? 'Hỏi về ảnh này (vd: Có dư calo không?) hoặc bấm Gửi...'
+                                  : state.mode.shortHint,
+                              isDense: true,
+                              filled: true,
+                              fillColor: theme
+                                  .colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.45),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide.none,
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton.filled(
+                          onPressed: state.isThinking
+                              ? null
+                              : () => _send(_inputCtrl.text),
+                          style: IconButton.styleFrom(
+                            backgroundColor: accent,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon:
+                              const Icon(Icons.arrow_upward_rounded, size: 20),
+                        ),
+                      ],
                     ),
                   ],
                 ),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:healthmate_vku/core/network/connectivity_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/platform_mlkit.dart';
 import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
@@ -13,6 +14,24 @@ typedef CloudFoodVisionInvoker = Future<Map<String, dynamic>?> Function({
   required String mimeType,
 });
 
+class FoodPhotoItem {
+  const FoodPhotoItem({
+    required this.name,
+    required this.calories,
+    required this.proteinG,
+    required this.carbsG,
+    required this.fatG,
+    this.portion,
+  });
+
+  final String name;
+  final int calories;
+  final double proteinG;
+  final double carbsG;
+  final double fatG;
+  final String? portion;
+}
+
 class FoodPhotoAnalysisResult {
   const FoodPhotoAnalysisResult({
     required this.facts,
@@ -21,14 +40,38 @@ class FoodPhotoAnalysisResult {
     this.confidence,
     this.note,
     this.elapsedMs,
+    this.items = const [],
+    this.answer,
+    this.isNotFood = false,
+    this.detectedObject,
+    this.fallbackReason,
   });
 
   final NutritionFacts facts;
-  final String provider; // 'gemini_vision' | 'mlkit_ocr' | 'smart_offline'
+  final String provider; // 'gemini_vision' | 'mlkit_ocr' | 'smart_offline' | 'not_food'
   final String? portionHint;
   final double? confidence;
   final String? note;
   final int? elapsedMs;
+  final List<FoodPhotoItem> items;
+  final String? answer;
+  final bool isNotFood;
+  final String? detectedObject;
+  final String? fallbackReason;
+}
+
+class PickedFoodPhoto {
+  const PickedFoodPhoto({
+    required this.path,
+    required this.name,
+    required this.bytes,
+    required this.mimeType,
+  });
+
+  final String path;
+  final String name;
+  final List<int> bytes;
+  final String mimeType;
 }
 
 /// Hybrid AI Food Photo Analyzer:
@@ -41,7 +84,7 @@ class AiFoodPhotoService {
     SupabaseClient? supabaseClient,
     ImagePicker? picker,
     CloudFoodVisionInvoker? cloudAnalyzer,
-    Duration cloudTimeout = const Duration(seconds: 20),
+    Duration cloudTimeout = const Duration(seconds: 30),
   })  : _connectivity = connectivity,
         _supabase = supabaseClient,
         _picker = picker ?? ImagePicker(),
@@ -68,7 +111,7 @@ class AiFoodPhotoService {
     'sua': 'sua_tuoi_khong_duong',
   };
 
-  Future<FoodPhotoAnalysisResult?> captureAndAnalyze({
+  Future<PickedFoodPhoto?> pickPhoto({
     ImageSource source = ImageSource.camera,
   }) async {
     final file = await _picker.pickImage(
@@ -77,12 +120,27 @@ class AiFoodPhotoService {
       imageQuality: 80,
     );
     if (file == null) return null;
-
     final bytes = await file.readAsBytes();
+    return PickedFoodPhoto(
+      path: file.path,
+      name: file.name,
+      bytes: bytes,
+      mimeType: _detectMimeType(file.name.isNotEmpty ? file.name : file.path),
+    );
+  }
+
+  Future<FoodPhotoAnalysisResult?> captureAndAnalyze({
+    ImageSource source = ImageSource.camera,
+    String? question,
+  }) async {
+    final picked = await pickPhoto(source: source);
+    if (picked == null) return null;
+
     return analyzeImagePath(
-      file.path,
-      fileName: file.name,
-      imageBytes: bytes,
+      picked.path,
+      fileName: picked.name,
+      imageBytes: picked.bytes,
+      question: question,
     );
   }
 
@@ -100,18 +158,28 @@ class AiFoodPhotoService {
     String imagePath, {
     String? fileName,
     List<int>? imageBytes,
+    String? question,
   }) async {
     final sw = Stopwatch()..start();
+    String? fallbackReason;
 
     // 1. Try Cloud Vision via Supabase Edge Function (or injected cloud invoker) when online
-    final canCallCloud = await _connectivity.isOnline &&
-        (_cloudAnalyzer != null ||
-            (_supabase != null && _supabase.auth.currentSession != null));
-    if (canCallCloud) {
+    final online = await _connectivity.isOnline;
+    final hasCloudSession = _cloudAnalyzer != null ||
+        (_supabase != null && _supabase.auth.currentSession != null);
+
+    if (!online) {
+      fallbackReason = 'Không có kết nối mạng';
+    } else if (!hasCloudSession) {
+      fallbackReason = 'Đang dùng chế độ Khách Offline (chưa đăng nhập Supabase)';
+    }
+
+    if (online && hasCloudSession) {
       try {
         final bytes = imageBytes ?? await readLocalFileBytes(imagePath);
         final b64 = base64Encode(bytes);
         final mimeType = _detectMimeType(fileName ?? imagePath);
+        final cleanQuestion = question?.trim();
 
         Map<String, dynamic>? data;
         if (_cloudAnalyzer != null) {
@@ -120,13 +188,40 @@ class AiFoodPhotoService {
             mimeType: mimeType,
           ).timeout(_cloudTimeout);
         } else {
-          final res = await _supabase!.functions.invoke(
-            'analyze-food',
-            body: {'image_base64': b64, 'mime_type': mimeType},
-          ).timeout(_cloudTimeout);
+          final body = <String, dynamic>{
+            'image_base64': b64,
+            'mime_type': mimeType,
+          };
+          if (cleanQuestion != null && cleanQuestion.isNotEmpty) {
+            body['question'] = cleanQuestion;
+          }
+          final res = await _supabase!.functions
+              .invoke('analyze-food', body: body)
+              .timeout(_cloudTimeout);
           if (res.data is Map) {
             data = Map<String, dynamic>.from(res.data as Map);
           }
+        }
+
+        if (data != null && data['error'] == 'not_food') {
+          final detected = (data['detected_object'] as String?)?.trim();
+          return FoodPhotoAnalysisResult(
+            facts: const NutritionFacts(
+              name: 'Không phải món ăn',
+              calories: 0,
+              proteinG: 0,
+              carbsG: 0,
+              fatG: 0,
+              source: 'ai',
+            ),
+            provider: 'not_food',
+            isNotFood: true,
+            detectedObject: detected,
+            note: detected != null && detected.isNotEmpty
+                ? 'AI nhận thấy ảnh này là "$detected", không phải thực phẩm hay đồ uống.'
+                : 'Ảnh này không chứa thực phẩm hoặc đồ uống rõ ràng. Hãy chụp gần món ăn hơn nhé.',
+            elapsedMs: sw.elapsedMilliseconds,
+          );
         }
 
         if (data != null &&
@@ -138,6 +233,26 @@ class AiFoodPhotoService {
           final rawCarbs = (data['carbs_g'] as num?) ?? 0;
           final rawFat = (data['fat_g'] as num?) ?? 0;
           final rawConfidence = (data['confidence'] as num?)?.toDouble();
+
+          final parsedItems = <FoodPhotoItem>[];
+          final rawItems = data['items'];
+          if (rawItems is List) {
+            for (final entry in rawItems.whereType<Map>()) {
+              final itemName = (entry['name'] as String?)?.trim() ?? '';
+              if (itemName.isEmpty) continue;
+              parsedItems.add(
+                FoodPhotoItem(
+                  name: itemName,
+                  portion: (entry['portion'] as String?)?.trim(),
+                  calories:
+                      ((entry['calories'] as num?)?.round() ?? 0).clamp(0, 4000),
+                  proteinG: _round1(((entry['protein_g'] as num?) ?? 0).clamp(0, 400)),
+                  carbsG: _round1(((entry['carbs_g'] as num?) ?? 0).clamp(0, 800)),
+                  fatG: _round1(((entry['fat_g'] as num?) ?? 0).clamp(0, 400)),
+                ),
+              );
+            }
+          }
 
           return FoodPhotoAnalysisResult(
             facts: NutritionFacts(
@@ -152,11 +267,17 @@ class AiFoodPhotoService {
             portionHint: data['portion'] as String?,
             confidence: rawConfidence?.clamp(0.0, 1.0),
             note: data['notes'] as String?,
+            answer: (data['answer'] as String?)?.trim(),
+            items: parsedItems,
             elapsedMs: sw.elapsedMilliseconds,
           );
         }
-      } catch (_) {
-        // Gracefully fall back to on-device estimation below.
+
+        fallbackReason = 'Cloud Vision tạm thời không phản hồi hợp lệ';
+        debugPrint('AiFoodPhotoService: unexpected Cloud response: $data');
+      } catch (e) {
+        fallbackReason = 'Cloud Vision đang bận hoặc quá thời gian phản hồi';
+        debugPrint('AiFoodPhotoService: Cloud Vision error -> $e');
       }
     }
 
@@ -179,7 +300,8 @@ class AiFoodPhotoService {
               source: 'ai',
             ),
             provider: 'mlkit_ocr',
-            note: 'Nhận diện thông số trực tiếp từ ảnh trên thiết bị (ML Kit).',
+            note: 'Nhận diện thông số trực tiếp từ ảnh nhãn bằng ML Kit OCR.',
+            fallbackReason: fallbackReason,
             elapsedMs: sw.elapsedMilliseconds,
           );
         }
@@ -201,7 +323,8 @@ class AiFoodPhotoService {
               portionHint: '${item.servingLabel} (${item.servingGrams}g)',
               confidence: 0.72,
               note:
-                  'Gợi ý cục bộ từ kho món Việt (kết nối Supabase + Gemini để nhận diện ảnh bằng AI Cloud).',
+                  'Nhận diện chữ trên ảnh khớp kho món Việt ($fallbackReason).',
+              fallbackReason: fallbackReason,
               elapsedMs: sw.elapsedMilliseconds,
             );
           }
@@ -225,7 +348,8 @@ class AiFoodPhotoService {
         portionHint: '${matched.servingLabel} (${matched.servingGrams}g)',
         confidence: 0.75,
         note:
-            'Ước tính ngoại tuyến (bật Supabase + GEMINI_API_KEY để phân tích ảnh bằng Gemini Vision).',
+            'Ước tính ngoại tuyến theo tên ảnh (${fallbackReason ?? "Offline"}). Đăng nhập tài khoản ở tab Hồ sơ để dùng Cloud AI Vision.',
+        fallbackReason: fallbackReason,
         elapsedMs: sw.elapsedMilliseconds,
       );
     }
@@ -244,7 +368,8 @@ class AiFoodPhotoService {
       portionHint: '1 phần tiêu chuẩn (~380g)',
       confidence: 0.65,
       note:
-          'Đang ở chế độ Offline — hãy chỉnh nhanh tên món/calo nếu cần. Cấu hình Supabase + GEMINI_API_KEY để bật Gemini Vision.',
+          'Chế độ Offline chưa thể nhìn hình ảnh món ăn (${fallbackReason ?? "Offline"}). Hãy đăng nhập tài khoản Supabase ở tab Hồ sơ để bật Cloud Vision nhận diện ảnh chính xác, hoặc sửa nhanh tên món bên dưới.',
+      fallbackReason: fallbackReason,
       elapsedMs: sw.elapsedMilliseconds,
     );
   }

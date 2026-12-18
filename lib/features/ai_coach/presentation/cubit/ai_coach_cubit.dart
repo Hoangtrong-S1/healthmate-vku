@@ -91,6 +91,13 @@ class AiCoachCubit extends Cubit<AiCoachState> {
   String? _loadedUserId;
 
   bool get supportsPhotoInChat => _photoAnalyzer != null;
+  bool get isCloudSessionActive => _repository.isCloudSessionActive;
+
+  Future<PickedFoodPhoto?> pickPhotoForChat(ImageSource source) async {
+    final analyzer = _photoAnalyzer;
+    if (analyzer == null) return null;
+    return analyzer.pickPhoto(source: source);
+  }
 
   static CoachMessage _buildWelcome(CoachMode mode) {
     return CoachMessage(
@@ -248,12 +255,120 @@ class AiCoachCubit extends Cubit<AiCoachState> {
     );
   }
 
+  /// Sends a staged [photo] with an optional custom [question].
+  /// - When online + authenticated AND the user typed a custom question, routes
+  ///   multimodally to `health-coach` so the Vision LLM answers the exact question.
+  /// - Otherwise analyzes the photo with [AiFoodPhotoService] (Cloud Vision -> ML Kit OCR -> Offline).
+  Future<void> sendPhotoWithQuestion({
+    required PickedFoodPhoto photo,
+    required HealthSnapshot snapshot,
+    String question = '',
+    String sourceLabel = 'Ảnh món ăn',
+  }) async {
+    final analyzer = _photoAnalyzer;
+    if (analyzer == null || state.isThinking) return;
+
+    final trimmedQuestion = question.trim();
+
+    // True Multimodal Chat when user asks a custom question & Cloud AI is ready
+    if (trimmedQuestion.isNotEmpty && _repository.isCloudSessionActive) {
+      final userMsg = CoachMessage(
+        id: _uuid.v4(),
+        isUser: true,
+        text: trimmedQuestion,
+        imageLabel: sourceLabel,
+        timestamp: DateTime.now(),
+        mode: state.mode,
+      );
+      final historyBefore = List<CoachMessage>.from(state.messages);
+      final withUser = [...state.messages, userMsg];
+
+      emit(
+        state.copyWith(
+          messages: withUser,
+          isThinking: true,
+          thinkingLabel: 'Cloud AI Vision đang xem ảnh & trả lời câu hỏi của bạn...',
+          clearError: true,
+          clearAnimating: true,
+        ),
+      );
+
+      final res = await _repository.askCoach(
+        prompt: trimmedQuestion,
+        snapshot: snapshot,
+        mode: state.mode,
+        history: historyBefore,
+        imageBase64: base64Encode(photo.bytes),
+        mimeType: photo.mimeType,
+      );
+      if (isClosed) return;
+
+      await res.fold(
+        (f) async => emit(
+          state.copyWith(
+            isThinking: false,
+            clearThinkingLabel: true,
+            errorMessage: f.message,
+          ),
+        ),
+        (reply) async {
+          final updated = [...withUser, reply];
+          emit(
+            state.copyWith(
+              isThinking: false,
+              clearThinkingLabel: true,
+              messages: updated,
+              animatingMessageId: reply.id,
+            ),
+          );
+          await _persist(updated);
+        },
+      );
+      return;
+    }
+
+    emit(
+      state.copyWith(
+        isThinking: true,
+        thinkingLabel: 'Đang phân tích ảnh món ăn bằng AI Vision...',
+        clearError: true,
+        clearAnimating: true,
+      ),
+    );
+
+    try {
+      final result = await analyzer.analyzeImagePath(
+        photo.path,
+        fileName: photo.name,
+        imageBytes: photo.bytes,
+        question: trimmedQuestion.isEmpty ? null : trimmedQuestion,
+      );
+      if (isClosed) return;
+      await appendFoodPhotoAnalysis(
+        result: result,
+        snapshot: snapshot,
+        sourceLabel: sourceLabel,
+        userPrompt: trimmedQuestion.isEmpty ? null : trimmedQuestion,
+      );
+    } catch (e) {
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          isThinking: false,
+          clearThinkingLabel: true,
+          errorMessage: 'Không thể phân tích ảnh lúc này: $e',
+        ),
+      );
+    }
+  }
+
   /// Picks or captures a food photo directly inside the AI Coach chat,
   /// analyzes it with [AiFoodPhotoService], and returns a personalized
   /// verdict card grounded in the user's remaining calories & protein.
   Future<void> sendFoodPhoto({
     required ImageSource source,
     required HealthSnapshot snapshot,
+    String? question,
   }) async {
     final analyzer = _photoAnalyzer;
     if (analyzer == null || state.isThinking) return;
@@ -268,7 +383,10 @@ class AiCoachCubit extends Cubit<AiCoachState> {
     );
 
     try {
-      final result = await analyzer.captureAndAnalyze(source: source);
+      final result = await analyzer.captureAndAnalyze(
+        source: source,
+        question: question,
+      );
       if (isClosed) return;
       if (result == null) {
         emit(state.copyWith(isThinking: false, clearThinkingLabel: true));
@@ -280,6 +398,7 @@ class AiCoachCubit extends Cubit<AiCoachState> {
         sourceLabel: source == ImageSource.camera
             ? 'Ảnh chụp trực tiếp'
             : 'Ảnh từ thư viện',
+        userPrompt: question,
       );
     } catch (e) {
       if (isClosed) return;
@@ -299,17 +418,50 @@ class AiCoachCubit extends Cubit<AiCoachState> {
     required FoodPhotoAnalysisResult result,
     required HealthSnapshot snapshot,
     String sourceLabel = 'Ảnh món ăn',
+    String? userPrompt,
   }) async {
-    final facts = result.facts;
     final userMsg = CoachMessage(
       id: _uuid.v4(),
       isUser: true,
-      text: 'Phân tích dinh dưỡng ảnh bữa ăn này giúp mình nhé!',
+      text: (userPrompt != null && userPrompt.trim().isNotEmpty)
+          ? userPrompt.trim()
+          : 'Phân tích dinh dưỡng ảnh bữa ăn này giúp mình nhé!',
       imageLabel: sourceLabel,
       timestamp: DateTime.now(),
       mode: CoachMode.nutrition,
     );
 
+    // Explicitly reject non-food images instead of fabricating a meal!
+    if (result.isNotFood) {
+      final aiMsg = CoachMessage(
+        id: _uuid.v4(),
+        isUser: false,
+        title: 'Không phát hiện món ăn trong ảnh',
+        text:
+            '${result.note ?? "Ảnh bạn gửi không chứa thực phẩm hay đồ uống rõ ràng."}\n\n'
+            '• Hãy chụp rõ đĩa/tô món ăn dưới ánh sáng đủ, hoặc chọn ảnh món ăn từ **Thư viện ảnh (Gallery)** để AI ước lượng Kcal & Macro chính xác nhé!',
+        timestamp: DateTime.now(),
+        provider: 'gemini',
+        mode: CoachMode.nutrition,
+        followUps: const [
+          'Gợi ý bữa ăn tiếp theo hợp Calo',
+          'Kiểm tra lượng Đạm & Macro hôm nay',
+        ],
+      );
+      final updated = [...state.messages, userMsg, aiMsg];
+      emit(
+        state.copyWith(
+          isThinking: false,
+          clearThinkingLabel: true,
+          messages: updated,
+          animatingMessageId: aiMsg.id,
+        ),
+      );
+      await _persist(updated);
+      return;
+    }
+
+    final facts = result.facts;
     final kcalLeftBefore = snapshot.calorieGoal - snapshot.caloriesIntake;
     final kcalLeftAfter = kcalLeftBefore - facts.calories;
     final proteinLeft = (snapshot.proteinGoalG - snapshot.proteinG).round();
@@ -329,6 +481,15 @@ class AiCoachCubit extends Cubit<AiCoachState> {
     final proteinNote = facts.proteinG >= 22
         ? '💪 **Giàu đạm:** cung cấp **${facts.proteinG.round()}g đạm** (~$proteinPct% mục tiêu ngày${proteinLeft > 0 ? ", rất tốt để bù ${proteinLeft}g đạm còn thiếu" : ""}).'
         : '🥗 **Đạm ở mức vừa (${facts.proteinG.round()}g):** nên kèm thêm 1–2 quả trứng luộc hoặc 100g ức gà nếu bạn đang tập Gym tăng cơ.';
+
+    final itemsBreakdown = result.items.length > 1
+        ? '\n• **Chi tiết các món nhận diện (${result.items.length} món):**\n${result.items.map((i) => '  - **${i.name}**${i.portion != null ? " (${i.portion})" : ""}: ${i.calories} kcal · Đạm ${i.proteinG.round()}g').join('\n')}'
+        : '';
+
+    final answerLine =
+        (result.answer != null && result.answer!.trim().isNotEmpty)
+            ? '\n• **Nhận xét từ AI Vision:** ${result.answer!.trim()}'
+            : '';
 
     final fullMealPayload = jsonEncode({
       'name': facts.name,
@@ -380,6 +541,18 @@ class AiCoachCubit extends Cubit<AiCoachState> {
       );
     }
 
+    final actions = <CoachAction>[fullAction];
+    if (result.fallbackReason != null &&
+        result.fallbackReason!.contains('Khách Offline')) {
+      actions.add(
+        const CoachAction(
+          type: CoachActionType.jumpTab,
+          label: 'Đăng nhập bật Cloud Vision',
+          payload: '4',
+        ),
+      );
+    }
+
     final noteLine =
         (result.note != null && result.note!.trim().isNotEmpty)
             ? '\n• *Ghi chú nhận diện:* ${result.note!.trim()}'
@@ -389,7 +562,7 @@ class AiCoachCubit extends Cubit<AiCoachState> {
       id: _uuid.v4(),
       isUser: false,
       title: 'Phân tích ảnh món ăn · ${facts.name}',
-      text: '$verdict\n• $proteinNote$noteLine',
+      text: '$verdict\n• $proteinNote$itemsBreakdown$answerLine$noteLine',
       timestamp: DateTime.now(),
       provider: result.provider == 'gemini_vision' ? 'gemini' : 'on_device',
       mode: CoachMode.nutrition,
@@ -408,7 +581,7 @@ class AiCoachCubit extends Cubit<AiCoachState> {
         ),
       ],
       cards: cards,
-      actions: [fullAction],
+      actions: actions,
       followUps: const [
         'Kiểm tra lượng Đạm & Macro hôm nay',
         'Gợi ý bữa ăn tiếp theo hợp Calo',

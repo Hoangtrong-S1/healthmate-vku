@@ -328,5 +328,105 @@ void main() {
       expect(cubit.state.completedActionKeys.contains(key), isTrue);
       await cubit.close();
     });
+
+    test('compares two Vietnamese dishes side-by-side with 1-tap cards', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: 'So sánh phở bò và cơm tấm sườn',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+      );
+      expect(reply.title, contains('So sánh'));
+      expect(reply.cards.length, 2);
+      expect(reply.actions.length, 2);
+    });
+
+    test('looks up exact calories for a single Vietnamese dish', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: '1 tô bún bò Huế bao nhiêu calo?',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+      );
+      expect(reply.title, contains('Dinh dưỡng'));
+      expect(reply.text, contains('kcal'));
+      expect(reply.actions.any((a) => a.type == CoachActionType.addFood), isTrue);
+    });
+
+    test('returns 3-step form guide for specific gym exercise technique queries', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: 'Cách tập Barbell Bench Press đúng kỹ thuật',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.gym,
+      );
+      expect(reply.title, contains('Kỹ thuật'));
+      expect(reply.text, contains('3 bước thực hiện chuẩn'));
+      expect(reply.metrics.any((m) => m.value == 'Ngực'), isTrue);
+    });
+
+    test('honestly clarifies unknown offline questions instead of misrouting to meal advice', () {
+      final reply = HealthCoachAnalyzer.analyze(
+        prompt: 'Thời tiết Đà Nẵng hôm nay như thế nào?',
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+        cloudSkipReason: 'guest',
+      );
+      expect(reply.title, contains('Chế độ Offline'));
+      expect(reply.text, contains('Chế độ Khách'));
+      expect(
+        reply.actions.any((a) => a.type == CoachActionType.jumpTab && a.payload == '4'),
+        isTrue,
+      );
+    });
+
+    test('inferSupplements parses Cloud addCustomMeal tool actions into rich cards', () {
+      const cloudReply =
+          'Bạn có thể ăn **Salad cá hồi áp chảo** rất giàu Omega-3.\n'
+          '[[ACTIONS:{"followUps":["Ăn tối mấy giờ tốt nhất?"],"actions":[{"type":"addCustomMeal","label":"Lưu Salad cá hồi (420 kcal)","payload":"{\\"name\\":\\"Salad cá hồi áp chảo\\",\\"calories\\":420,\\"proteinG\\":35,\\"carbsG\\":18,\\"fatG\\":22}"}]}]]';
+      final sup = HealthCoachAnalyzer.inferSupplements(
+        prompt: 'Gợi ý món giàu omega 3',
+        replyText: cloudReply,
+        snapshot: sampleSnapshot,
+        mode: CoachMode.nutrition,
+      );
+      expect(sup.cleanReply.contains('[[ACTIONS:'), isFalse);
+      expect(sup.cards.any((c) => c.title == 'Salad cá hồi áp chảo'), isTrue);
+      expect(sup.cards.first.badge, '420 kcal');
+    });
+
+    test('appendFoodPhotoAnalysis rejects not_food cleanly without fake meal cards', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final cubit = AiCoachCubit(
+        repository: AiCoachRepositoryImpl(
+          connectivity: _OfflineConnectivity(),
+          uuid: const Uuid(),
+        ),
+        uuid: const Uuid(),
+        prefs: prefs,
+      )..loadForUser('u-notfood');
+
+      await cubit.appendFoodPhotoAnalysis(
+        result: const FoodPhotoAnalysisResult(
+          facts: NutritionFacts(
+            name: 'Không phải món ăn',
+            calories: 0,
+            proteinG: 0,
+            carbsG: 0,
+            fatG: 0,
+            source: 'ai',
+          ),
+          provider: 'not_food',
+          isNotFood: true,
+          detectedObject: 'Bàn làm việc và bàn phím',
+          note: 'AI nhận thấy ảnh này là "Bàn làm việc và bàn phím", không phải thực phẩm hay đồ uống.',
+        ),
+        snapshot: sampleSnapshot,
+      );
+
+      final aiReply = cubit.state.messages.last;
+      expect(aiReply.title, contains('Không phát hiện món ăn'));
+      expect(aiReply.cards, isEmpty);
+      expect(aiReply.actions, isEmpty);
+      await cubit.close();
+    });
   });
 }

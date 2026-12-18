@@ -64,6 +64,7 @@ class _PreviewAiPhotoService extends AiFoodPhotoService {
   @override
   Future<FoodPhotoAnalysisResult?> captureAndAnalyze({
     ImageSource source = ImageSource.camera,
+    String? question,
   }) async {
     if (_idx >= _queue.length) return null;
     return _queue[_idx++];
