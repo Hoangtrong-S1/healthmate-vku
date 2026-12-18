@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:healthmate_vku/core/theme/app_colors.dart';
@@ -19,6 +21,7 @@ import 'package:healthmate_vku/features/workout/domain/catalog/workout_catalog.d
 import 'package:healthmate_vku/features/workout/domain/entities/workout_entities.dart';
 import 'package:healthmate_vku/features/workout/presentation/pages/active_gym_session_page.dart';
 import 'package:healthmate_vku/features/workout/presentation/widgets/post_workout_sheet.dart';
+import 'package:image_picker/image_picker.dart';
 
 class AiCoachPage extends StatefulWidget {
   const AiCoachPage({super.key});
@@ -30,7 +33,7 @@ class AiCoachPage extends StatefulWidget {
 class _AiCoachPageState extends State<AiCoachPage> {
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
-  bool _scoreExpanded = true;
+  bool _scoreExpanded = false;
 
   @override
   void initState() {
@@ -154,6 +157,14 @@ class _AiCoachPageState extends State<AiCoachPage> {
     }
   }
 
+  NutritionCubit? _tryReadNutritionCubit(BuildContext context) {
+    try {
+      return context.read<NutritionCubit>();
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _send(String text) {
     final healthState = context.read<HealthCubit>().state;
     final nutritionState = _tryReadNutritionState(context);
@@ -167,9 +178,93 @@ class _AiCoachPageState extends State<AiCoachPage> {
     context.read<AiCoachCubit>().sendMessage(prompt: text, snapshot: snapshot);
   }
 
-  Future<void> _executeAction(CoachAction action) async {
+  Future<void> _pickPhotoAndAnalyze() async {
+    final coachCubit = context.read<AiCoachCubit>();
+    if (!coachCubit.supportsPhotoInChat) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Mở tab Ăn uống để quét ảnh món ăn bằng AI Vision 📷'),
+        ),
+      );
+      return;
+    }
+
+    final healthState = context.read<HealthCubit>().state;
+    final nutritionState = _tryReadNutritionState(context);
+    final snapshot = _buildRichSnapshot(healthState, nutritionState);
+    if (snapshot == null) return;
+
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Gửi ảnh bữa ăn cho AI Coach',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'AI sẽ ước lượng Kcal, Đạm/Carb/Fat, đối chiếu ngân sách hôm nay và cho phép lưu 1 chạm.',
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x1F0D9488),
+                  child: Icon(Icons.camera_alt_rounded, color: AppColors.primary),
+                ),
+                title: const Text('Chụp ảnh trực tiếp'),
+                subtitle: const Text('Dùng camera điện thoại'),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x1FF97316),
+                  child: Icon(Icons.photo_library_rounded, color: AppColors.calories),
+                ),
+                title: const Text('Chọn ảnh từ thư viện'),
+                subtitle: const Text('Hỗ trợ Mobile, Desktop & Web'),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || source == null) return;
+    await coachCubit.sendFoodPhoto(source: source, snapshot: snapshot);
+  }
+
+  MealType _mealTypeForCurrentHour() {
+    final hour = DateTime.now().hour;
+    if (hour < 10) return MealType.breakfast;
+    if (hour < 15) return MealType.lunch;
+    if (hour < 21) return MealType.dinner;
+    return MealType.snack;
+  }
+
+  Future<void> _executeAction(String messageId, CoachAction action) async {
     final profile = context.read<AuthCubit>().currentProfile;
     if (profile == null) return;
+    final coachCubit = context.read<AiCoachCubit>();
+    final actionKey = action.actionKey(messageId);
 
     switch (action.type) {
       case CoachActionType.addWater:
@@ -179,33 +274,126 @@ class _AiCoachPageState extends State<AiCoachPage> {
               amountMl: ml,
             );
         if (!mounted) return;
+        coachCubit.markActionCompleted(actionKey);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Đã ghi nhanh +$ml ml nước từ AI Coach 💧')),
         );
 
       case CoachActionType.addFood:
+        final parts = action.payload.split('|');
+        final foodId = parts.first;
+        final multiplier =
+            parts.length > 1 ? (double.tryParse(parts[1]) ?? 1.0) : 1.0;
         final food = VietnameseFoodCatalog.items
-            .where((f) => f.id == action.payload)
+            .where((f) => f.id == foodId)
             .firstOrNull;
         if (food == null) return;
-        final hour = DateTime.now().hour;
-        final mealType = hour < 10
-            ? MealType.breakfast
-            : (hour < 15
-                ? MealType.lunch
-                : (hour < 21 ? MealType.dinner : MealType.snack));
-        await context.read<NutritionCubit>().addMeal(
-              userId: profile.id,
-              mealType: mealType,
-              facts: food.toScaledFacts(1.0),
-            );
+        final nutritionCubit = _tryReadNutritionCubit(context);
+        if (nutritionCubit == null) return;
+
+        final mealType = _mealTypeForCurrentHour();
+        final facts = food.toScaledFacts(multiplier);
+        await nutritionCubit.addMeal(
+          userId: profile.id,
+          mealType: mealType,
+          facts: facts,
+        );
         if (!mounted) return;
         await context.read<HealthCubit>().loadDashboard(profile.id);
         if (!mounted) return;
+        coachCubit.markActionCompleted(actionKey);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Đã thêm "${food.name}" (${food.calories} kcal) vào ${mealType.label} 🍽️',
+              'Đã thêm "${facts.name}" (${facts.calories} kcal) vào ${mealType.label} 🍽️',
+            ),
+          ),
+        );
+
+      case CoachActionType.addCustomMeal:
+        final nutritionCubit = _tryReadNutritionCubit(context);
+        if (nutritionCubit == null) return;
+        try {
+          final map = jsonDecode(action.payload) as Map<String, dynamic>;
+          final facts = NutritionFacts(
+            name: (map['name'] as String?) ?? 'Bữa ăn từ AI Coach',
+            calories: ((map['calories'] as num?) ?? 300).round().clamp(1, 5000),
+            proteinG: ((map['proteinG'] as num?) ?? 0).toDouble(),
+            carbsG: ((map['carbsG'] as num?) ?? 0).toDouble(),
+            fatG: ((map['fatG'] as num?) ?? 0).toDouble(),
+            source: 'ai',
+          );
+          final mealType = _mealTypeForCurrentHour();
+          await nutritionCubit.addMeal(
+            userId: profile.id,
+            mealType: mealType,
+            facts: facts,
+          );
+          if (!mounted) return;
+          await context.read<HealthCubit>().loadDashboard(profile.id);
+          if (!mounted) return;
+          coachCubit.markActionCompleted(actionKey);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Đã lưu "${facts.name}" (${facts.calories} kcal) vào ${mealType.label} 🍽️',
+              ),
+            ),
+          );
+        } catch (_) {}
+
+      case CoachActionType.logSleep:
+        final parts = action.payload.split('|');
+        final hours = double.tryParse(parts.first) ?? 7.0;
+        final quality = parts.length > 1 ? (int.tryParse(parts[1]) ?? 4) : 4;
+        await context.read<HealthCubit>().logSleep(
+              userId: profile.id,
+              durationHours: hours,
+              quality: quality,
+            );
+        if (!mounted) return;
+        coachCubit.markActionCompleted(actionKey);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Đã lưu giấc ngủ ${hours.toStringAsFixed(1)} giờ ($quality/5 sao) 🌙',
+            ),
+          ),
+        );
+
+      case CoachActionType.logWeight:
+        final kg = double.tryParse(action.payload);
+        if (kg == null) return;
+        await context.read<HealthCubit>().logWeight(
+              userId: profile.id,
+              weightKg: kg,
+              note: 'Ghi nhanh qua AI Coach',
+            );
+        if (!mounted) return;
+        coachCubit.markActionCompleted(actionKey);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Đã cập nhật cân nặng ${kg.toStringAsFixed(1)} kg ⚖️'),
+          ),
+        );
+
+      case CoachActionType.logWorkout:
+        final parts = action.payload.split('|');
+        final activity = parts.isNotEmpty ? parts.first : 'Khác';
+        final sec = parts.length > 1 ? (int.tryParse(parts[1]) ?? 1200) : 1200;
+        await context.read<HealthCubit>().logWorkout(
+              userId: profile.id,
+              activityType: activity,
+              durationSeconds: sec,
+              userWeightKg: profile.weightKg,
+              note: 'Ghi nhanh qua AI Coach',
+            );
+        if (!mounted) return;
+        coachCubit.markActionCompleted(actionKey);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Đã lưu buổi tập $activity (${(sec / 60).round()} phút) 🔥',
             ),
           ),
         );
@@ -273,6 +461,7 @@ class _AiCoachPageState extends State<AiCoachPage> {
               note: meta.encode(),
             );
         if (!mounted) return;
+        coachCubit.markActionCompleted(actionKey);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -302,7 +491,7 @@ class _AiCoachPageState extends State<AiCoachPage> {
           if (_scrollCtrl.hasClients) {
             _scrollCtrl.animateTo(
               _scrollCtrl.position.maxScrollExtent,
-              duration: const Duration(milliseconds: 260),
+              duration: const Duration(milliseconds: 240),
               curve: Curves.easeOut,
             );
           }
@@ -310,10 +499,11 @@ class _AiCoachPageState extends State<AiCoachPage> {
       },
       builder: (context, state) {
         final lastAiIndex = state.messages.lastIndexWhere((m) => !m.isUser);
+        final accent = coachModeAccent(state.mode);
 
         return Column(
           children: [
-            // 1. Collapsible Health & Readiness Score Header
+            // 1. Compact Collapsible Health Score Header (starts collapsed to maximize chat space)
             if (scoreReport != null)
               CoachScoreBanner(
                 report: scoreReport,
@@ -323,9 +513,9 @@ class _AiCoachPageState extends State<AiCoachPage> {
                 onTapAlert: () => _send(scoreReport.recommendedPrompt),
               ),
 
-            // 2. Specialist Coach Mode Bar + Reset Conversation
+            // 2. Clean Specialist Coach Mode Pill Bar + Reset Button
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 8, 2),
+              padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
               child: Row(
                 children: [
                   Expanded(
@@ -334,6 +524,7 @@ class _AiCoachPageState extends State<AiCoachPage> {
                       child: Row(
                         children: CoachMode.values.map((m) {
                           final selected = state.mode == m;
+                          final mAccent = coachModeAccent(m);
                           return Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: ChoiceChip(
@@ -344,16 +535,23 @@ class _AiCoachPageState extends State<AiCoachPage> {
                                   fontWeight: selected
                                       ? FontWeight.w700
                                       : FontWeight.w500,
+                                  color: selected ? mAccent : null,
                                 ),
                               ),
                               avatar: Icon(
-                                _modeIcon(m),
+                                coachModeIcon(m),
                                 size: 15,
                                 color: selected
-                                    ? AppColors.primary
+                                    ? mAccent
                                     : theme.colorScheme.onSurfaceVariant,
                               ),
                               selected: selected,
+                              selectedColor: mAccent.withValues(alpha: 0.14),
+                              side: BorderSide(
+                                color: selected
+                                    ? mAccent.withValues(alpha: 0.45)
+                                    : theme.dividerColor.withValues(alpha: 0.3),
+                              ),
                               visualDensity: VisualDensity.compact,
                               onSelected: (_) =>
                                   context.read<AiCoachCubit>().setMode(m),
@@ -368,58 +566,55 @@ class _AiCoachPageState extends State<AiCoachPage> {
                     icon: const Icon(Icons.refresh_rounded, size: 20),
                     onPressed: () {
                       context.read<AiCoachCubit>().clearConversation();
-                      setState(() => _scoreExpanded = true);
+                      setState(() => _scoreExpanded = false);
                     },
                   ),
                 ],
               ),
             ),
 
-            // 3. Mode-Aware Quick Prompt Suggestions
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                itemCount: state.mode.quickPrompts.length,
-                separatorBuilder: (c, i) => const SizedBox(width: 6),
-                itemBuilder: (c, i) {
-                  final prompt = state.mode.quickPrompts[i];
-                  return ActionChip(
-                    label: Text(prompt, style: const TextStyle(fontSize: 11.5)),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _send(prompt),
-                  );
-                },
-              ),
-            ),
-
-            // 4. Rich Conversation Feed
+            // 3. Conversation Feed OR Spacious Hero Welcome Hub
             Expanded(
-              child: ListView.builder(
-                controller: _scrollCtrl,
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                itemCount: state.messages.length + (state.isThinking ? 1 : 0),
-                itemBuilder: (context, index) {
-                  if (index >= state.messages.length) {
-                    return CoachThinkingBubble(mode: state.mode);
-                  }
-                  final msg = state.messages[index];
-                  return CoachMessageBubble(
-                    message: msg,
-                    isLatestAi: !msg.isUser && index == lastAiIndex,
-                    onActionTap: _executeAction,
-                    onFollowUpTap: _send,
-                  );
-                },
-              ),
+              child: state.isFreshConversation && !state.isThinking
+                  ? _CoachHeroWelcome(
+                      mode: state.mode,
+                      snapshot: snapshot,
+                      scoreReport: scoreReport,
+                      onPromptTap: _send,
+                      onPhotoTap: _pickPhotoAndAnalyze,
+                    )
+                  : ListView.builder(
+                      controller: _scrollCtrl,
+                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                      itemCount:
+                          state.messages.length + (state.isThinking ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index >= state.messages.length) {
+                          return CoachThinkingBubble(
+                            mode: state.mode,
+                            label: state.thinkingLabel,
+                          );
+                        }
+                        final msg = state.messages[index];
+                        return CoachMessageBubble(
+                          message: msg,
+                          isLatestAi: !msg.isUser && index == lastAiIndex,
+                          completedActionKeys: state.completedActionKeys,
+                          animateTyping: msg.id == state.animatingMessageId,
+                          onAnimationComplete: () =>
+                              context.read<AiCoachCubit>().clearAnimating(),
+                          onActionTap: _executeAction,
+                          onFollowUpTap: _send,
+                        );
+                      },
+                    ),
             ),
 
-            // 5. Mode-Aware Chat Composer
+            // 4. Modern Multimodal Pill Chat Composer
             SafeArea(
               top: false,
               child: Container(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surface,
                   border: Border(
@@ -430,6 +625,17 @@ class _AiCoachPageState extends State<AiCoachPage> {
                 ),
                 child: Row(
                   children: [
+                    IconButton(
+                      tooltip: 'Gửi ảnh món ăn để AI phân tích',
+                      onPressed: state.isThinking ? null : _pickPhotoAndAnalyze,
+                      style: IconButton.styleFrom(
+                        backgroundColor:
+                            accent.withValues(alpha: 0.12),
+                        foregroundColor: accent,
+                      ),
+                      icon: const Icon(Icons.add_a_photo_outlined, size: 20),
+                    ),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: TextField(
                         controller: _inputCtrl,
@@ -438,19 +644,30 @@ class _AiCoachPageState extends State<AiCoachPage> {
                         decoration: InputDecoration(
                           hintText: state.mode.shortHint,
                           isDense: true,
+                          filled: true,
+                          fillColor: theme.colorScheme.surfaceContainerHighest
+                              .withValues(alpha: 0.45),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: BorderSide.none,
+                          ),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 14,
-                            vertical: 12,
+                            vertical: 11,
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     IconButton.filled(
                       onPressed: state.isThinking
                           ? null
                           : () => _send(_inputCtrl.text),
-                      icon: const Icon(Icons.send_rounded),
+                      style: IconButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.arrow_upward_rounded, size: 20),
                     ),
                   ],
                 ),
@@ -461,11 +678,313 @@ class _AiCoachPageState extends State<AiCoachPage> {
       },
     );
   }
+}
 
-  IconData _modeIcon(CoachMode mode) => switch (mode) {
-        CoachMode.general => Icons.auto_awesome_rounded,
-        CoachMode.gym => Icons.fitness_center_rounded,
-        CoachMode.nutrition => Icons.restaurant_rounded,
-        CoachMode.recovery => Icons.bedtime_rounded,
+/// Modern spacious ChatGPT/Gemini-style Welcome Hub shown on a fresh chat.
+/// Displays a glowing AI header, natural-language quick-log tip, and a 2-column
+/// grid of rich prompt cards tailored to the active specialist [CoachMode].
+class _CoachHeroWelcome extends StatelessWidget {
+  const _CoachHeroWelcome({
+    required this.mode,
+    required this.snapshot,
+    required this.scoreReport,
+    required this.onPromptTap,
+    required this.onPhotoTap,
+  });
+
+  final CoachMode mode;
+  final HealthSnapshot? snapshot;
+  final HealthScoreReport? scoreReport;
+  final ValueChanged<String> onPromptTap;
+  final VoidCallback onPhotoTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = coachModeAccent(mode);
+    final prompts = mode.quickPrompts;
+    final icons = _promptIcons(mode);
+    final name = snapshot?.fullName ?? 'bạn';
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Hero greeting card
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  accent.withValues(alpha: 0.14),
+                  accent.withValues(alpha: 0.04),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: accent.withValues(alpha: 0.24)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [accent, accent.withValues(alpha: 0.72)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                      child: Icon(
+                        coachModeIcon(mode),
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            mode.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: accent,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Xin chào $name — mình đã đọc sẵn dữ liệu hôm nay & 7 ngày của bạn.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (scoreReport != null) ...[
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: () => onPromptTap(scoreReport!.recommendedPrompt),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: theme.dividerColor.withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.tips_and_updates_rounded,
+                              size: 16, color: accent),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              scoreReport!.topAlert,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded,
+                              size: 18, color: accent),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 14),
+          Text(
+            'Gợi ý nhanh · ${mode.label}',
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          // Responsive 2-column prompt card grid
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 310;
+              final itemWidth = isNarrow
+                  ? constraints.maxWidth
+                  : (constraints.maxWidth - 8) / 2;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: List.generate(prompts.length, (i) {
+                  return SizedBox(
+                    width: itemWidth,
+                    child: InkWell(
+                      onTap: () => onPromptTap(prompts[i]),
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: theme.dividerColor.withValues(alpha: 0.28),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              icons[i % icons.length],
+                              size: 18,
+                              color: accent,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              prompts[i],
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                height: 1.32,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+
+          const SizedBox(height: 12),
+
+          // Smart Agent Capabilities Strip (Natural Log + Photo in Chat)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.42),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.bolt_rounded, size: 15, color: accent),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        'Ghi nhật ký tự nhiên & Phân tích ảnh ngay trong chat',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(
+                        Icons.water_drop_outlined,
+                        size: 14,
+                        color: AppColors.water,
+                      ),
+                      label: const Text(
+                        'Vừa uống 350ml nước',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onPromptTap('Vừa uống 350ml nước'),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(
+                        Icons.ramen_dining_rounded,
+                        size: 14,
+                        color: AppColors.calories,
+                      ),
+                      label: const Text(
+                        'Trưa nay ăn 1 tô phở bò',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onPromptTap('Trưa nay ăn 1 tô phở bò'),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(
+                        Icons.add_a_photo_outlined,
+                        size: 14,
+                        color: AppColors.primary,
+                      ),
+                      label: const Text(
+                        'Chụp ảnh món ăn',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onPhotoTap,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<IconData> _promptIcons(CoachMode mode) => switch (mode) {
+        CoachMode.general => const [
+            Icons.verified_rounded,
+            Icons.insights_rounded,
+            Icons.flag_rounded,
+            Icons.trending_up_rounded,
+          ],
+        CoachMode.gym => const [
+            Icons.fitness_center_rounded,
+            Icons.emoji_events_rounded,
+            Icons.trending_up_rounded,
+            Icons.restaurant_rounded,
+          ],
+        CoachMode.nutrition => const [
+            Icons.lunch_dining_rounded,
+            Icons.pie_chart_rounded,
+            Icons.savings_outlined,
+            Icons.balance_rounded,
+          ],
+        CoachMode.recovery => const [
+            Icons.bedtime_rounded,
+            Icons.water_drop_rounded,
+            Icons.self_improvement_rounded,
+            Icons.schedule_rounded,
+          ],
       };
 }

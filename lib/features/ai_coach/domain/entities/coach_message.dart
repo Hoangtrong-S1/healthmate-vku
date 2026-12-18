@@ -77,6 +77,10 @@ enum CoachMode {
 enum CoachActionType {
   addWater,
   addFood,
+  addCustomMeal,
+  logSleep,
+  logWeight,
+  logWorkout,
   startGymTemplate,
   jumpTab;
 
@@ -101,10 +105,17 @@ class CoachAction extends Equatable {
 
   /// Meaning depends on [type]:
   /// - `addWater`: ml integer as string (e.g. '250')
-  /// - `addFood`: food catalog ID (e.g. 'com_uc_ga')
+  /// - `addFood`: food catalog ID or 'id|multiplier' (e.g. 'com_uc_ga' or 'pho_bo|1.5')
+  /// - `addCustomMeal`: JSON object {name, calories, proteinG, carbsG, fatG, mealType?}
+  /// - `logSleep`: 'hours|quality' (e.g. '7.5|4')
+  /// - `logWeight`: weight in kg (e.g. '64.5')
+  /// - `logWorkout`: 'activityType|durationSeconds' (e.g. 'Chạy bộ|1500')
   /// - `startGymTemplate`: gym template ID (e.g. 'ppl_pull')
   /// - `jumpTab`: tab index ('0'..'4')
   final String payload;
+
+  /// Unique key to track whether this action was already executed in a message.
+  String actionKey(String messageId) => '$messageId::${type.name}::$payload';
 
   Map<String, dynamic> toJson() => {
         'type': type.name,
@@ -120,6 +131,45 @@ class CoachAction extends Equatable {
 
   @override
   List<Object?> get props => [type, label, payload];
+}
+
+/// Visual structured item card rendered inside an AI Coach response
+/// (e.g. suggested dish, workout routine, parsed natural-log entry, or food photo verdict).
+class CoachCardItem extends Equatable {
+  const CoachCardItem({
+    required this.title,
+    required this.subtitle,
+    this.badge,
+    this.kind = 'info', // 'food' | 'workout' | 'water' | 'sleep' | 'weight' | 'info'
+    this.action,
+  });
+
+  final String title;
+  final String subtitle;
+  final String? badge;
+  final String kind;
+  final CoachAction? action;
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'subtitle': subtitle,
+        'badge': badge,
+        'kind': kind,
+        'action': action?.toJson(),
+      };
+
+  factory CoachCardItem.fromJson(Map<String, dynamic> json) => CoachCardItem(
+        title: (json['title'] as String?) ?? '',
+        subtitle: (json['subtitle'] as String?) ?? '',
+        badge: json['badge'] as String?,
+        kind: (json['kind'] as String?) ?? 'info',
+        action: json['action'] is Map
+            ? CoachAction.fromJson(Map<String, dynamic>.from(json['action'] as Map))
+            : null,
+      );
+
+  @override
+  List<Object?> get props => [title, subtitle, badge, kind, action];
 }
 
 class CoachMetricChip extends Equatable {
@@ -160,20 +210,24 @@ class CoachMessage extends Equatable {
     this.mode = CoachMode.general,
     this.title,
     this.metrics = const [],
+    this.cards = const [],
     this.actions = const [],
     this.followUps = const [],
+    this.imageLabel,
   });
 
   final String id;
   final bool isUser;
   final String text;
   final DateTime timestamp;
-  final String provider; // 'gemini' | 'on_device'
+  final String provider; // 'gemini' | 'on_device' | 'gemini_vision' | 'smart_offline'
   final CoachMode mode;
   final String? title;
   final List<CoachMetricChip> metrics;
+  final List<CoachCardItem> cards;
   final List<CoachAction> actions;
   final List<String> followUps;
+  final String? imageLabel;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -184,12 +238,15 @@ class CoachMessage extends Equatable {
         'mode': mode.key,
         'title': title,
         'metrics': metrics.map((m) => m.toJson()).toList(),
+        'cards': cards.map((c) => c.toJson()).toList(),
         'actions': actions.map((a) => a.toJson()).toList(),
         'followUps': followUps,
+        'imageLabel': imageLabel,
       };
 
   factory CoachMessage.fromJson(Map<String, dynamic> json) {
     final rawMetrics = (json['metrics'] as List?) ?? const [];
+    final rawCards = (json['cards'] as List?) ?? const [];
     final rawActions = (json['actions'] as List?) ?? const [];
     final rawFollowUps = (json['followUps'] as List?) ?? const [];
     return CoachMessage(
@@ -205,11 +262,16 @@ class CoachMessage extends Equatable {
           .whereType<Map>()
           .map((e) => CoachMetricChip.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
+      cards: rawCards
+          .whereType<Map>()
+          .map((e) => CoachCardItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
       actions: rawActions
           .whereType<Map>()
           .map((e) => CoachAction.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
       followUps: rawFollowUps.map((e) => e.toString()).toList(),
+      imageLabel: json['imageLabel'] as String?,
     );
   }
 
@@ -223,8 +285,10 @@ class CoachMessage extends Equatable {
         mode,
         title,
         metrics,
+        cards,
         actions,
         followUps,
+        imageLabel,
       ];
 }
 
