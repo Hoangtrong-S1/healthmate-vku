@@ -269,12 +269,22 @@ Future<void> showWorkoutDetailSheet(
   final durationText =
       '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
 
+  Color setTypeColor(SetType type) => switch (type) {
+        SetType.warmup => AppColors.accent,
+        SetType.dropset => AppColors.secondary,
+        SetType.failure => AppColors.error,
+        SetType.normal => AppColors.primary,
+      };
+
   await showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (ctx) {
       final theme = Theme.of(ctx);
+      final hasVolumeOrPr = meta != null &&
+          (meta.totalVolume > 0 || meta.prBadges.isNotEmpty);
+
       return SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
@@ -317,31 +327,55 @@ Future<void> showWorkoutDetailSheet(
                     const SizedBox(width: 8),
                     Expanded(
                       child: _StatPill(
-                        label: 'Cường độ',
+                        label: meta != null ? meta.rpeLabel : 'Cường độ',
                         value: meta != null ? 'RPE ${meta.rpe}/5' : 'Vừa',
                         color: AppColors.workout,
                       ),
                     ),
                   ],
                 ),
-                if (meta != null && meta.totalVolume > 0) ...[
-                  const SizedBox(height: 10),
+                if (hasVolumeOrPr) ...[
+                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      Chip(
-                        avatar: const Icon(Icons.fitness_center_rounded, size: 15),
-                        label: Text(
-                          'Tổng Volume: ${meta.totalVolume.round()} kg',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                      if (meta.totalVolume > 0)
+                        Chip(
+                          avatar: const Icon(
+                            Icons.fitness_center_rounded,
+                            size: 15,
+                          ),
+                          label: Text(
+                            'Tổng Volume: ${meta.totalVolume.round()} kg',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
-                      ),
+                      if (meta.totalCompletedSets > 0)
+                        Chip(
+                          avatar: const Icon(
+                            Icons.check_circle_outline_rounded,
+                            size: 15,
+                          ),
+                          label: Text(
+                            '${meta.totalCompletedSets} hiệp hoàn thành',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
                       ...meta.prBadges.map(
                         (b) => Chip(
                           backgroundColor:
                               AppColors.accent.withValues(alpha: 0.16),
-                          label: Text('🏆 $b', style: const TextStyle(fontSize: 11.5)),
+                          side: BorderSide(
+                            color: AppColors.accent.withValues(alpha: 0.4),
+                          ),
+                          label: Text(
+                            '🏆 $b',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -363,47 +397,95 @@ Future<void> showWorkoutDetailSheet(
                     ),
                   ),
                   const SizedBox(height: 8),
-                  ...meta.exercises.map(
-                    (ex) => Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
+                  ...meta.exercises.map((ex) {
+                    final doneSets =
+                        ex.sets.where((s) => s.completed).toList();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest
+                              .withValues(alpha: 0.25),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: theme.dividerColor.withValues(alpha: 0.3),
+                            color: theme.colorScheme.outlineVariant
+                                .withValues(alpha: 0.6),
                           ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '${ex.exerciseName} (${ex.muscleGroup})',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    ex.exerciseName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (ex.totalVolume > 0) ...[
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Vol ${ex.totalVolume.round()} kg',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.workout,
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${ex.muscleGroup} · ${doneSets.length} hiệp${ex.best1RM > 0 ? " · 1RM ~${ex.best1RM.toStringAsFixed(1)} kg" : ""}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
                             Wrap(
                               spacing: 6,
-                              runSpacing: 4,
-                              children: ex.sets
-                                  .where((s) => s.completed)
-                                  .map(
-                                    (s) => Chip(
-                                      visualDensity: VisualDensity.compact,
-                                      label: Text(
-                                        s.weightKg > 0
-                                            ? 'H${s.setNumber}: ${s.reps}×${s.weightKg.toStringAsFixed(0)}kg'
-                                            : 'H${s.setNumber}: ${s.reps} lần',
-                                        style: const TextStyle(fontSize: 11),
-                                      ),
+                              runSpacing: 6,
+                              children: doneSets.map((s) {
+                                final typeColor = setTypeColor(s.setType);
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: typeColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: typeColor.withValues(alpha: 0.35),
                                     ),
-                                  )
-                                  .toList(),
+                                  ),
+                                  child: Text(
+                                    'H${s.setNumber} (${s.setType.code}): ${s.compactLabel}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: theme.colorScheme.onSurface,
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
                             ),
                           ],
                         ),
                       ),
+                    );
+                  }),
+                  Text(
+                    'Loại set: N (Chính) · W (Khởi động) · D (Drop-set) · F (Tới ngưỡng)',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],

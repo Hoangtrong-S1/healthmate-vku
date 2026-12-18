@@ -1,13 +1,10 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:healthmate_vku/core/database/database_opener.dart';
+import 'package:sqflite/sqflite.dart';
 
 /// Offline-first local SQLite database for HealthMate.
 ///
-/// Uses native SQLite on Android/iOS and `sqflite_common_ffi` on Desktop
-/// (Windows/Linux/macOS) so the app runs cleanly everywhere.
+/// Uses native SQLite on Android/iOS, `sqflite_common_ffi` on Desktop
+/// (Windows/Linux/macOS), and `sqflite_common_ffi_web` (IndexedDB/WASM) on Web.
 class AppDatabase {
   AppDatabase._(this._db);
 
@@ -19,27 +16,8 @@ class AppDatabase {
   Database get db => _db;
 
   static Future<AppDatabase> open() async {
-    if (!kIsWeb &&
-        (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
-      sqfliteFfiInit();
-      final factory = databaseFactoryFfi;
-      final dir = await factory.getDatabasesPath();
-      await Directory(dir).create(recursive: true);
-      final dbPath = p.join(dir, _dbName);
-      final db = await factory.openDatabase(
-        dbPath,
-        options: OpenDatabaseOptions(
-          version: _dbVersion,
-          onCreate: _onCreate,
-        ),
-      );
-      return AppDatabase._(db);
-    }
-
-    final databasesPath = await getDatabasesPath();
-    final dbPath = p.join(databasesPath, _dbName);
-    final db = await openDatabase(
-      dbPath,
+    final db = await openPlatformDatabase(
+      dbName: _dbName,
       version: _dbVersion,
       onCreate: _onCreate,
     );

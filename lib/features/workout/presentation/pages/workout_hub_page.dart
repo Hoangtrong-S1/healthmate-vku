@@ -36,8 +36,14 @@ class WorkoutHubPage extends StatefulWidget {
 
 class _WorkoutHubPageState extends State<WorkoutHubPage> {
   static const _activities = ['Chạy bộ', 'Đạp xe', 'Yoga', 'HIIT', 'Gym'];
-  static const _historyFilters = ['Tất cả', 'Gym', 'Chạy bộ', 'HIIT', 'Yoga', 'Đạp xe'];
-  static const _splitFilters = ['Tất cả', 'PPL', 'Upper/Lower', 'Full Body'];
+  static const _historyFilters = WorkoutSessionMeta.historyFilterLabels;
+  static const _splitFilters = [
+    'Tất cả',
+    'PPL',
+    'Upper/Lower',
+    'Full Body',
+    'Tại nhà',
+  ];
 
   _HubTab _tab = _HubTab.gym;
   _CardioMode _cardioMode = _CardioMode.stopwatch;
@@ -396,7 +402,7 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
                           ),
                         ),
                         icon: const Icon(Icons.menu_book_rounded, size: 18),
-                        label: const Text('32 bài'),
+                        label: Text('${WorkoutCatalog.exercises.length} bài'),
                       ),
                     ),
                   ],
@@ -551,6 +557,46 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
     );
   }
 
+  Future<void> _confirmAndDeleteWorkout(WorkoutLog workout, String userId) async {
+    final meta = WorkoutSessionMeta.tryParse(workout.note);
+    final label = meta?.routineTitle ?? workout.activityType;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa buổi tập?'),
+        content: Text(
+          'Bạn có chắc muốn xóa buổi tập "$label" khỏi lịch sử? Hành động này không thể hoàn tác.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await context.read<HealthCubit>().deleteEntry(
+          userId: userId,
+          tableName: 'workout_logs',
+          recordId: workout.id,
+        );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Đã xóa buổi tập "$label" khỏi lịch sử')),
+      );
+    }
+  }
+
   // ===========================================================================
   // SUBTAB 3: ANALYTICS, PR BOARD, MUSCLE BALANCE & HISTORY
   // ===========================================================================
@@ -560,9 +606,9 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
     List<WorkoutLog> workouts,
     WeeklyWorkoutStats stats,
   ) {
-    final filteredHistory = _historyFilter == 'Tất cả'
-        ? workouts
-        : workouts.where((w) => w.activityType == _historyFilter).toList();
+    final filteredHistory = workouts
+        .where((w) => WorkoutSessionMeta.matchesHistoryFilter(w, _historyFilter))
+        .toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -619,17 +665,27 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
             final volPart = (meta != null && meta.totalVolume > 0)
                 ? ' · Vol ${meta.totalVolume.round()} kg'
                 : '';
+            final isHiit = w.activityType == 'HIIT' || meta?.mode == 'interval';
+            final isGym = w.activityType == 'Gym' ||
+                meta?.mode == 'gym' ||
+                meta?.mode == 'sets';
+            final iconData = isGym
+                ? Icons.fitness_center_rounded
+                : (isHiit
+                    ? Icons.local_fire_department_rounded
+                    : Icons.directions_run_rounded);
+            final badgeColor = isGym
+                ? AppColors.workout
+                : (isHiit ? AppColors.calories : AppColors.primary);
+
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card(
                 child: ListTile(
                   onTap: () => showWorkoutDetailSheet(context, workout: w),
                   leading: CircleAvatar(
-                    backgroundColor: AppColors.workout.withValues(alpha: 0.14),
-                    child: const Icon(
-                      Icons.fitness_center_rounded,
-                      color: AppColors.workout,
-                    ),
+                    backgroundColor: badgeColor.withValues(alpha: 0.14),
+                    child: Icon(iconData, color: badgeColor),
                   ),
                   title: Text(
                     meta?.routineTitle ?? w.activityType,
@@ -641,14 +697,11 @@ class _WorkoutHubPageState extends State<WorkoutHubPage> {
                   ),
                   isThreeLine: true,
                   trailing: IconButton(
+                    tooltip: 'Xóa buổi tập',
                     icon: const Icon(Icons.delete_outline),
                     onPressed: userId == null
                         ? null
-                        : () => context.read<HealthCubit>().deleteEntry(
-                              userId: userId,
-                              tableName: 'workout_logs',
-                              recordId: w.id,
-                            ),
+                        : () => _confirmAndDeleteWorkout(w, userId),
                   ),
                 ),
               ),
