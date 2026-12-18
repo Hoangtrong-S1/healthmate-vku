@@ -252,6 +252,218 @@ void main() {
     });
   });
 
+  test('WorkoutSessionMeta.matchesHistoryFilter separates Tất cả, Gym, Cardio, HIIT',
+      () {
+    final gymLog = WorkoutLog(
+      id: '1',
+      userId: 'u1',
+      activityType: 'Gym',
+      durationSeconds: 1800,
+      caloriesBurned: 200,
+      loggedAt: DateTime(2026, 12, 16),
+    );
+    final runLog = WorkoutLog(
+      id: '2',
+      userId: 'u1',
+      activityType: 'Chạy bộ',
+      durationSeconds: 1200,
+      caloriesBurned: 180,
+      loggedAt: DateTime(2026, 12, 16),
+    );
+    final bikeLog = WorkoutLog(
+      id: '3',
+      userId: 'u1',
+      activityType: 'Đạp xe',
+      durationSeconds: 1500,
+      caloriesBurned: 190,
+      loggedAt: DateTime(2026, 12, 16),
+    );
+    final hiitLog = WorkoutLog(
+      id: '4',
+      userId: 'u1',
+      activityType: 'HIIT',
+      durationSeconds: 900,
+      caloriesBurned: 150,
+      loggedAt: DateTime(2026, 12, 16),
+    );
+
+    expect(WorkoutSessionMeta.matchesHistoryFilter(gymLog, 'Tất cả'), isTrue);
+    expect(WorkoutSessionMeta.matchesHistoryFilter(gymLog, 'Gym'), isTrue);
+    expect(WorkoutSessionMeta.matchesHistoryFilter(gymLog, 'Cardio'), isFalse);
+    expect(WorkoutSessionMeta.matchesHistoryFilter(runLog, 'Cardio'), isTrue);
+    expect(WorkoutSessionMeta.matchesHistoryFilter(bikeLog, 'Cardio'), isTrue);
+    expect(WorkoutSessionMeta.matchesHistoryFilter(hiitLog, 'HIIT'), isTrue);
+    expect(WorkoutSessionMeta.matchesHistoryFilter(hiitLog, 'Cardio'), isFalse);
+  });
+
+  for (final isDark in [false, true]) {
+    testWidgets(
+      'Workout history filters (Tất cả/Gym/Cardio/HIIT), detail sheet & delete confirm work in ${isDark ? "Dark" : "Light"} mode',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        late AppDatabase db;
+        late AuthCubit authCubit;
+        late HealthCubit healthCubit;
+
+        await tester.runAsync(() async {
+          final prefs = await SharedPreferences.getInstance();
+          db = await AppDatabase.inMemory(factory: databaseFactoryFfi);
+
+          final authRepo = AuthRepositoryImpl(
+            localDataSource: AuthLocalDataSourceImpl(database: db, prefs: prefs),
+            remoteDataSource: const AuthRemoteDataSourceImpl(null),
+          );
+          authCubit = AuthCubit(
+            getCurrentProfile: GetCurrentProfileUseCase(authRepo),
+            signIn: SignInUseCase(authRepo),
+            signUp: SignUpUseCase(authRepo),
+            continueGuest: ContinueGuestUseCase(authRepo),
+            updateProfile: UpdateProfileUseCase(authRepo),
+            signOut: SignOutUseCase(authRepo),
+          );
+          final healthRepo = HealthRepositoryImpl(
+            localDataSource: HealthLocalDataSource(db),
+            uuid: const Uuid(),
+          );
+          healthCubit = HealthCubit(
+            repository: healthRepo,
+            getDailySummary: GetDailyHealthSummaryUseCase(healthRepo),
+            addWaterLog: AddWaterLogUseCase(healthRepo),
+            addSleepLog: AddSleepLogUseCase(healthRepo),
+            addWeightLog: AddWeightLogUseCase(healthRepo),
+            addWorkoutLog: AddWorkoutLogUseCase(healthRepo),
+          );
+
+          await authCubit.continueOfflineGuest();
+          final p = authCubit.currentProfile!;
+          await authCubit.saveProfile(p.copyWith(onboardingCompleted: true));
+
+          await healthCubit.logWorkout(
+            userId: p.id,
+            activityType: 'Gym',
+            durationSeconds: 2400,
+            userWeightKg: 65,
+            note: const WorkoutSessionMeta(
+              mode: 'gym',
+              rpe: 4,
+              routineTitle: 'Push Day Test',
+              prBadges: ['PR tạ mới: Đẩy ngực (60.0 kg)'],
+              exercises: [
+                LoggedExerciseDetail(
+                  exerciseName: 'Đẩy ngực tạ đòn (Barbell Bench Press)',
+                  muscleGroup: 'Ngực',
+                  sets: [
+                    ExerciseSetEntry(
+                      setNumber: 1,
+                      reps: 12,
+                      weightKg: 40,
+                      completed: true,
+                      setType: SetType.warmup,
+                    ),
+                    ExerciseSetEntry(
+                      setNumber: 2,
+                      reps: 8,
+                      weightKg: 60,
+                      completed: true,
+                      setType: SetType.normal,
+                    ),
+                  ],
+                ),
+              ],
+            ).encode(),
+          );
+          await healthCubit.logWorkout(
+            userId: p.id,
+            activityType: 'Chạy bộ',
+            durationSeconds: 1200,
+            userWeightKg: 65,
+          );
+          await healthCubit.logWorkout(
+            userId: p.id,
+            activityType: 'HIIT',
+            durationSeconds: 600,
+            userWeightKg: 65,
+          );
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: authCubit),
+              BlocProvider.value(value: healthCubit),
+            ],
+            child: MaterialApp(
+              theme: isDark ? AppTheme.darkTheme : AppTheme.lightTheme,
+              home: const Scaffold(body: WorkoutHubPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Thống kê'));
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.widgetWithText(FilterChip, 'HIIT'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lịch sử tập luyện (3)'), findsOneWidget);
+
+        // Filter Gym
+        await tester.tap(find.widgetWithText(FilterChip, 'Gym'));
+        await tester.pumpAndSettle();
+        expect(find.text('Lịch sử tập luyện (1)'), findsOneWidget);
+        expect(find.text('Push Day Test'), findsOneWidget);
+
+        // Open Gym detail BottomSheet
+        await tester.tap(find.text('Push Day Test'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tổng Volume: 960 kg'), findsOneWidget);
+        expect(find.text('H1 (W): 40kg × 12'), findsOneWidget);
+        expect(find.text('H2 (N): 60kg × 8'), findsOneWidget);
+        expect(find.textContaining('PR tạ mới:'), findsOneWidget);
+
+        // Close sheet via barrier tap
+        await tester.tapAt(const Offset(20, 20));
+        await tester.pumpAndSettle();
+
+        // Filter Cardio & HIIT
+        await tester.tap(find.widgetWithText(FilterChip, 'Cardio'));
+        await tester.pumpAndSettle();
+        expect(find.text('Lịch sử tập luyện (1)'), findsOneWidget);
+        expect(find.text('Chạy bộ'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(FilterChip, 'HIIT'));
+        await tester.pumpAndSettle();
+        expect(find.text('Lịch sử tập luyện (1)'), findsOneWidget);
+
+        // Delete with confirmation dialog (Cancel then Confirm)
+        await tester.tap(find.byIcon(Icons.delete_outline).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Xóa buổi tập?'), findsOneWidget);
+
+        await tester.tap(find.text('Hủy'));
+        await tester.pumpAndSettle();
+        expect(find.text('Lịch sử tập luyện (1)'), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.delete_outline).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Xóa'));
+        await tester.pumpAndSettle();
+        expect(find.text('Lịch sử tập luyện (0)'), findsOneWidget);
+
+        await tester.runAsync(() async {
+          await authCubit.close();
+          await healthCubit.close();
+          await db.close();
+        });
+      },
+    );
+  }
+
   testWidgets(
       'ActiveGymSessionPage cycles SetType N/W/D/F, adjusts ±2.5kg, runs Rest Timer & detects PR',
       (tester) async {
