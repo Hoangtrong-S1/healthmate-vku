@@ -23,194 +23,239 @@ Future<PostWorkoutSummaryResult?> showPostWorkoutSummarySheet(
   required String modeLabel,
   String? extraSummary,
   List<String> prBadges = const [],
-}) async {
-  int selectedRpe = 3;
-  final noteCtrl = TextEditingController();
+}) {
+  return showModalBottomSheet<PostWorkoutSummaryResult>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _PostWorkoutSummarySheetContent(
+      activityType: activityType,
+      durationSeconds: durationSeconds,
+      caloriesBurned: caloriesBurned,
+      modeLabel: modeLabel,
+      extraSummary: extraSummary,
+      prBadges: prBadges,
+    ),
+  );
+}
 
-  const rpeLabels = ['Rất nhẹ', 'Nhẹ', 'Vừa sức', 'Khá nặng', 'Tối đa'];
+class _PostWorkoutSummarySheetContent extends StatefulWidget {
+  const _PostWorkoutSummarySheetContent({
+    required this.activityType,
+    required this.durationSeconds,
+    required this.caloriesBurned,
+    required this.modeLabel,
+    this.extraSummary,
+    this.prBadges = const [],
+  });
 
-  String formatDuration(int sec) {
+  final String activityType;
+  final int durationSeconds;
+  final int caloriesBurned;
+  final String modeLabel;
+  final String? extraSummary;
+  final List<String> prBadges;
+
+  @override
+  State<_PostWorkoutSummarySheetContent> createState() =>
+      _PostWorkoutSummarySheetContentState();
+}
+
+class _PostWorkoutSummarySheetContentState
+    extends State<_PostWorkoutSummarySheetContent> {
+  static const _rpeLabels = [
+    'Rất nhẹ',
+    'Nhẹ',
+    'Vừa sức',
+    'Khá nặng',
+    'Tối đa',
+  ];
+
+  int _selectedRpe = 3;
+  late final TextEditingController _noteCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _noteCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  String _formatDuration(int sec) {
     final m = sec ~/ 60;
     final s = sec % 60;
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
-  final result = await showModalBottomSheet<PostWorkoutSummaryResult>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) {
-      return StatefulBuilder(
-        builder: (ctx, setState) {
-          final theme = Theme.of(ctx);
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              6,
-              20,
-              MediaQuery.of(ctx).viewInsets.bottom + 24,
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        6,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: AppColors.workout.withValues(alpha: 0.14),
+                  child: const Icon(
+                    Icons.emoji_events_rounded,
+                    color: AppColors.workout,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Hoàn tất buổi tập!',
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        '${widget.activityType} · ${widget.modeLabel}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor:
-                            AppColors.workout.withValues(alpha: 0.14),
-                        child: const Icon(
-                          Icons.emoji_events_rounded,
-                          color: AppColors.workout,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Hoàn tất buổi tập!',
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            Text(
-                              '$activityType · $modeLabel',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: _StatPill(
+                    label: 'Thời gian',
+                    value: _formatDuration(widget.durationSeconds),
+                    color: AppColors.primary,
                   ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _StatPill(
-                          label: 'Thời gian',
-                          value: formatDuration(durationSeconds),
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _StatPill(
-                          label: 'Calo đốt',
-                          value: '$caloriesBurned kcal',
-                          color: AppColors.calories,
-                        ),
-                      ),
-                    ],
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _StatPill(
+                    label: 'Calo đốt',
+                    value: '${widget.caloriesBurned} kcal',
+                    color: AppColors.calories,
                   ),
-                  if (extraSummary != null && extraSummary.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest
-                            .withValues(alpha: 0.5),
-                        borderRadius: BorderRadius.circular(12),
+                ),
+              ],
+            ),
+            if (widget.extraSummary != null &&
+                widget.extraSummary!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  widget.extraSummary!,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+            if (widget.prBadges.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '🏆 Kỷ lục cá nhân mới (PR)!',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.warning,
                       ),
-                      child: Text(
-                        extraSummary,
-                        style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 4),
+                    ...widget.prBadges.map(
+                      (b) => Text(
+                        '• $b',
+                        style: const TextStyle(fontSize: 12.5),
                       ),
                     ),
                   ],
-                  if (prBadges.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.accent.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            '🏆 Kỷ lục cá nhân mới (PR)!',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.warning,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          ...prBadges.map(
-                            (b) => Text(
-                              '• $b',
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 18),
-                  Text(
-                    'Mức độ gắng sức (RPE): $selectedRpe/5 — ${rpeLabels[selectedRpe - 1]}',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: List.generate(5, (i) {
-                      final level = i + 1;
-                      final active = level == selectedRpe;
-                      return Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(right: i < 4 ? 6 : 0),
-                          child: ChoiceChip(
-                            label: Center(child: Text('$level')),
-                            selected: active,
-                            showCheckmark: false,
-                            onSelected: (_) =>
-                                setState(() => selectedRpe = level),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: noteCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'Ghi chú sau buổi tập (tùy chọn)',
-                      hintText: 'Ví dụ: Hôm nay chạy khỏe, tăng thêm 2kg tạ...',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.pop(
-                        ctx,
-                        PostWorkoutSummaryResult(
-                          rpe: selectedRpe,
-                          note: noteCtrl.text.trim(),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.save_rounded),
-                    label: const Text('Lưu vào lịch sử'),
-                  ),
-                ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            Text(
+              'Mức độ gắng sức (RPE): $_selectedRpe/5 — ${_rpeLabels[_selectedRpe - 1]}',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
             ),
-          );
-        },
-      );
-    },
-  );
-
-  Future<void>.delayed(const Duration(milliseconds: 500), noteCtrl.dispose);
-  return result;
+            const SizedBox(height: 8),
+            Row(
+              children: List.generate(5, (i) {
+                final level = i + 1;
+                final active = level == _selectedRpe;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: i < 4 ? 6 : 0),
+                    child: ChoiceChip(
+                      label: Center(child: Text('$level')),
+                      selected: active,
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => _selectedRpe = level),
+                    ),
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _noteCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Ghi chú sau buổi tập (tùy chọn)',
+                hintText: 'Ví dụ: Hôm nay chạy khỏe, tăng thêm 2kg tạ...',
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(
+                  context,
+                  PostWorkoutSummaryResult(
+                    rpe: _selectedRpe,
+                    note: _noteCtrl.text.trim(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.save_rounded),
+              label: const Text('Lưu vào lịch sử'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Detail bottom sheet shown when tapping a past workout entry in History.
