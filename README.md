@@ -12,7 +12,7 @@
 - **Figma Interactive Prototype (8 màn hình Light/Dark + Design System):** https://www.figma.com/design/DUI6CZBqapgDYutLeTdfkB
 - **Release APK chính thức (`v1.0.0`):** https://github.com/Hoangtrong-S1/healthmate-vku/releases/tag/v1.0.0
 - **Báo cáo tổng kết hoàn chỉnh:** [BaoCao_HealthMate_VKU_HoanChinh.pdf](docs/BaoCao_HealthMate_VKU_HoanChinh.pdf) · [BaoCao_HealthMate_VKU_HoanChinh.docx](docs/BaoCao_HealthMate_VKU_HoanChinh.docx)
-- **Tài liệu M1–M4:** [Đề xuất & Đặc tả M1](docs/M1_PROPOSAL_AND_SPEC.md) · [Báo cáo Markdown M4](docs/M4_FINAL_REPORT.md) · [Dàn ý Slide](docs/M4_SLIDE_OUTLINE.md) · [Kịch bản Video Demo](docs/M4_DEMO_VIDEO_SCRIPT.md) · [QA AI Coach](docs/ISSUE_10_AI_COACH_QA_REPORT.md)
+- **Tài liệu M1–M4:** [Đề xuất & Đặc tả M1](docs/M1_PROPOSAL_AND_SPEC.md) · [Báo cáo Markdown M4](docs/M4_FINAL_REPORT.md) · [Dàn ý Slide](docs/M4_DEFENSE_SLIDES.md) · [Kịch bản Video Demo](docs/M4_DEMO_VIDEO_SCRIPT.md) · [QA AI Coach](docs/ISSUE_10_AI_COACH_QA_REPORT.md)
 
 ---
 
