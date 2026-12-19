@@ -428,5 +428,43 @@ void main() {
       expect(aiReply.actions, isEmpty);
       await cubit.close();
     });
+
+    test('NaturalLogParser calculates multi-ingredient gram meal (100g cơm 200g thịt lợn) with 1-tap combined save', () {
+      final draft = NaturalLogParser.tryParse(
+        prompt: '100g cơm 200g thịt lợn',
+        snapshot: sampleSnapshot,
+      );
+      expect(draft, isNotNull);
+      expect(draft!.title, contains('2 món'));
+      expect(draft.text, contains('Cơm trắng (100g)'));
+      expect(draft.text, contains('Thịt heo nạc luộc (200g)'));
+      expect(draft.cards.length, 3); // 1 combined + 2 individual
+      expect(
+        draft.actions.any((a) =>
+            a.type == CoachActionType.addCustomMeal &&
+            a.label.contains('Lưu cả bữa')),
+        isTrue,
+      );
+    });
+
+    test('NaturalLogParser handles diacritic-free calorie question & lang unit (tính calo 100g com 2 lang thit bo)', () {
+      final draft = NaturalLogParser.tryParse(
+        prompt: 'tinh calo 100g com 2 lang thit bo bao nhieu calo?',
+        snapshot: sampleSnapshot,
+      );
+      expect(draft, isNotNull);
+      expect(draft!.text, contains('Cơm trắng (100g)'));
+      expect(draft.text, contains('Thịt bò xào hành tây (200g)'));
+      expect(draft.metrics.first.label, 'Tổng Calo');
+    });
+
+    test('NaturalLogParser handles food-before-grams syntax (cơm trắng 150g, ức gà 200g)', () {
+      final entries = NaturalLogParser.parseGramFoodEntries('cơm trắng 150g, ức gà 200g');
+      expect(entries.length, 2);
+      expect(entries[0].item.id, 'com_trang');
+      expect(entries[0].grams, 150);
+      expect(entries[1].item.id, 'uc_ga_luoc');
+      expect(entries[1].grams, 200);
+    });
   });
 }

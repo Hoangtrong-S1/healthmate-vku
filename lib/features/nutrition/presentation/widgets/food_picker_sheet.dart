@@ -423,7 +423,7 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
   }
 }
 
-class _PortionScalerPanel extends StatelessWidget {
+class _PortionScalerPanel extends StatefulWidget {
   const _PortionScalerPanel({
     required this.item,
     required this.multiplier,
@@ -445,9 +445,53 @@ class _PortionScalerPanel extends StatelessWidget {
   final VoidCallback onConfirm;
 
   @override
+  State<_PortionScalerPanel> createState() => _PortionScalerPanelState();
+}
+
+class _PortionScalerPanelState extends State<_PortionScalerPanel> {
+  late final TextEditingController _gramsCtrl;
+  bool _editingGrams = false;
+
+  int get _currentGrams => (widget.item.servingGrams * widget.multiplier).round();
+
+  @override
+  void initState() {
+    super.initState();
+    _gramsCtrl = TextEditingController(text: '$_currentGrams');
+  }
+
+  @override
+  void didUpdateWidget(covariant _PortionScalerPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editingGrams) {
+      final expected = '$_currentGrams';
+      if (_gramsCtrl.text != expected) {
+        _gramsCtrl.text = expected;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _gramsCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyGrams(double grams, {bool syncText = false}) {
+    final safeGrams = grams.clamp(5.0, 3000.0);
+    final base = widget.item.servingGrams > 0 ? widget.item.servingGrams : 100;
+    final nextMult = (safeGrams / base).clamp(0.1, 20.0);
+    if (syncText) {
+      _editingGrams = false;
+      _gramsCtrl.text = '${safeGrams.round()}';
+    }
+    widget.onMultiplierChanged(nextMult);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final scaled = item.toScaledFacts(multiplier);
-    final grams = (item.servingGrams * multiplier).round();
+    final scaled = widget.item.toScaledFacts(widget.multiplier);
+    final grams = _currentGrams;
 
     return Expanded(
       child: SingleChildScrollView(
@@ -465,61 +509,121 @@ class _PortionScalerPanel extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            item.name,
+                            widget.item.name,
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
                           Text(
-                            'Khẩu phần chuẩn: ${item.servingLabel} (${item.servingGrams}g)',
+                            'Khẩu phần chuẩn: ${widget.item.servingLabel} (${widget.item.servingGrams}g)',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
                       ),
                     ),
                     IconButton(
-                      tooltip:
-                          isFavorite ? 'Bỏ yêu thích' : 'Thêm vào yêu thích',
-                      onPressed: onToggleFavorite,
+                      tooltip: widget.isFavorite
+                          ? 'Bỏ yêu thích'
+                          : 'Thêm vào yêu thích',
+                      onPressed: widget.onToggleFavorite,
                       icon: Icon(
-                        isFavorite
+                        widget.isFavorite
                             ? Icons.favorite_rounded
                             : Icons.favorite_border_rounded,
-                        color: isFavorite ? Colors.redAccent : null,
+                        color: widget.isFavorite ? Colors.redAccent : null,
                       ),
                     ),
                     IconButton(
-                      onPressed: onCancel,
+                      onPressed: widget.onCancel,
                       icon: const Icon(Icons.close_rounded),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 Text(
-                  'Chọn khẩu phần: ${multiplier.toStringAsFixed(1)}× (~${grams}g)',
+                  'Nhập khối lượng (g) hoặc chọn khẩu phần: ${widget.multiplier.toStringAsFixed(2)}× (~${grams}g)',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 132,
+                      child: TextField(
+                        key: const Key('portion_grams_input'),
+                        controller: _gramsCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Khối lượng',
+                          suffixText: 'g',
+                          isDense: true,
+                        ),
+                        onChanged: (raw) {
+                          _editingGrams = true;
+                          final val = double.tryParse(
+                            raw.trim().replaceAll(',', '.'),
+                          );
+                          if (val != null && val >= 5 && val <= 3000) {
+                            _applyGrams(val);
+                          }
+                        },
+                        onEditingComplete: () {
+                          _editingGrams = false;
+                          FocusScope.of(context).unfocus();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: const [50, 100, 150, 200]
+                            .map(
+                              (g) => ActionChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  '${g}g',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () =>
+                                    _applyGrams(g.toDouble(), syncText: true),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   children: [0.5, 1.0, 1.5, 2.0]
                       .map(
                         (m) => ChoiceChip(
                           label: Text('$m×'),
-                          selected: (multiplier - m).abs() < 0.05,
-                          onSelected: (_) => onMultiplierChanged(m),
+                          selected: (widget.multiplier - m).abs() < 0.05,
+                          onSelected: (_) {
+                            _editingGrams = false;
+                            widget.onMultiplierChanged(m);
+                          },
                         ),
                       )
                       .toList(),
                 ),
                 Slider(
-                  value: multiplier.clamp(0.25, 4.0),
+                  value: widget.multiplier.clamp(0.25, 4.0),
                   min: 0.25,
                   max: 4.0,
                   divisions: 15,
-                  label: '${multiplier.toStringAsFixed(2)}×',
-                  onChanged: onMultiplierChanged,
+                  label: '${widget.multiplier.toStringAsFixed(2)}×',
+                  onChanged: (v) {
+                    _editingGrams = false;
+                    widget.onMultiplierChanged(v);
+                  },
                 ),
                 const Divider(height: 20),
                 Row(
@@ -549,10 +653,10 @@ class _PortionScalerPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: onConfirm,
+                  onPressed: widget.onConfirm,
                   icon: const Icon(Icons.add_rounded),
                   label: Text(
-                    'Thêm vào ${mealType.label} (+${scaled.calories} kcal)',
+                    'Thêm vào ${widget.mealType.label} (+${scaled.calories} kcal)',
                   ),
                 ),
               ],

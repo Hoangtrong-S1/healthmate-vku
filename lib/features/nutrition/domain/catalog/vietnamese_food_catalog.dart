@@ -30,15 +30,33 @@ class FoodCatalogItem extends Equatable {
   /// Scales calories & macros by [multiplier] (e.g. 0.5, 1.0, 1.5, 2.0).
   NutritionFacts toScaledFacts(double multiplier) {
     final safe = multiplier.clamp(0.1, 20.0);
-    final suffix = safe == 1.0
+    final grams = (servingGrams * safe).round();
+    final suffix = (safe - 1.0).abs() < 0.01
         ? ''
-        : ' (${safe == safe.roundToDouble() ? safe.round() : safe.toStringAsFixed(1)}× $servingLabel)';
+        : ' (${safe == safe.roundToDouble() ? safe.round() : safe.toStringAsFixed(1)}× · ${grams}g)';
     return NutritionFacts(
       name: '$name$suffix',
       calories: (calories * safe).round(),
       proteinG: double.parse((proteinG * safe).toStringAsFixed(1)),
       carbsG: double.parse((carbsG * safe).toStringAsFixed(1)),
       fatG: double.parse((fatG * safe).toStringAsFixed(1)),
+      source: 'manual',
+    );
+  }
+
+  /// Scales calories & macros directly by an exact weight in [grams].
+  NutritionFacts toGramFacts(double grams) {
+    final safeGrams = grams.clamp(5.0, 3000.0);
+    final mult = safeGrams / (servingGrams > 0 ? servingGrams : 100);
+    final gLabel = safeGrams == safeGrams.roundToDouble()
+        ? '${safeGrams.round()}g'
+        : '${safeGrams.toStringAsFixed(1)}g';
+    return NutritionFacts(
+      name: '$name ($gLabel)',
+      calories: (calories * mult).round(),
+      proteinG: double.parse((proteinG * mult).toStringAsFixed(1)),
+      carbsG: double.parse((carbsG * mult).toStringAsFixed(1)),
+      fatG: double.parse((fatG * mult).toStringAsFixed(1)),
       source: 'manual',
     );
   }
@@ -792,6 +810,11 @@ class VietnameseFoodCatalog {
     return lower;
   }
 
+  static const Map<String, String> _searchSynonyms = {
+    'lon': 'heo',
+    'phu': 'hu',
+  };
+
   static List<FoodCatalogItem> search({
     String query = '',
     String category = 'Tất cả',
@@ -813,7 +836,11 @@ class VietnameseFoodCatalog {
       if (tokens.isEmpty) return true;
       final haystack =
           '${_stripDiacritics(item.name)} ${_stripDiacritics(item.category)}';
-      return tokens.every(haystack.contains);
+      return tokens.every((t) {
+        if (haystack.contains(t)) return true;
+        final syn = _searchSynonyms[t];
+        return syn != null && haystack.contains(syn);
+      });
     }).toList();
   }
 }

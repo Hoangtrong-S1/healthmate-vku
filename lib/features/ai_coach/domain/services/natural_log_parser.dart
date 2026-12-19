@@ -54,7 +54,14 @@ class NaturalLogParser {
     required HealthSnapshot snapshot,
   }) {
     final norm = _normalize(prompt);
-    if (norm.length < 4 || _looksLikeQuestion(norm)) return null;
+    if (norm.length < 4) return null;
+
+    // 0. Direct gram-based multi-ingredient calorie calculator (works even for
+    //    questions like "tính calo 100g cơm 200g thịt lợn" or bare "100g cơm 200g lợn"!)
+    final gramDraft = tryParseGramMeal(prompt: prompt, snapshot: snapshot);
+    if (gramDraft != null) return gramDraft;
+
+    if (_looksLikeQuestion(norm)) return null;
 
     final cards = <CoachCardItem>[];
     final actions = <CoachAction>[];
@@ -594,6 +601,297 @@ class NaturalLogParser {
       proteinG: proteinG,
       carbsG: carbsG,
       fatG: fatG,
+    );
+  }
+
+  static const Map<String, String> _gramAliases = {
+    'thit heo nac': 'thit_heo_luoc',
+    'thit heo luoc': 'thit_heo_luoc',
+    'thit lon nac': 'thit_heo_luoc',
+    'thit lon luoc': 'thit_heo_luoc',
+    'thit lon': 'thit_heo_luoc',
+    'thit heo': 'thit_heo_luoc',
+    'thit nac': 'thit_heo_luoc',
+    'lon': 'thit_heo_luoc',
+    'heo': 'thit_heo_luoc',
+    'com gao lut': 'com_gao_lut',
+    'gao lut': 'com_gao_lut',
+    'com trang': 'com_trang',
+    'com': 'com_trang',
+    'uc ga luoc': 'uc_ga_luoc',
+    'uc ga ap chao': 'uc_ga_luoc',
+    'uc ga': 'uc_ga_luoc',
+    'thit ga': 'uc_ga_luoc',
+    'ga luoc': 'uc_ga_luoc',
+    'ga': 'uc_ga_luoc',
+    'thit bo xao': 'thit_bo_xao',
+    'thit bo': 'thit_bo_xao',
+    'bo xao': 'thit_bo_xao',
+    'ca hoi': 'ca_hoi_ap_chao',
+    'ca thu': 'ca_thu_kho',
+    'ca': 'ca_thu_kho',
+    'tom su': 'tom_luoc',
+    'tom': 'tom_luoc',
+    'dau hu': 'dau_hu_trang',
+    'dau phu': 'dau_hu_trang',
+    'khoai lang': 'khoai_lang',
+    'khoai': 'khoai_lang',
+    'rau cu luoc': 'rau_luoc',
+    'rau luoc': 'rau_luoc',
+    'rau cu': 'rau_luoc',
+    'rau': 'rau_luoc',
+    'trung op la': 'trung_op_la',
+    'trung vit lon': 'trung_vit_lon',
+    'trung ga luoc': 'trung_luoc',
+    'trung luoc': 'trung_luoc',
+    'trung ga': 'trung_luoc',
+    'trung': 'trung_luoc',
+    'qua bo': 'bo',
+    'chuoi': 'chuoi',
+    'tao': 'tao',
+    'oi': 'oi',
+    'yen mach': 'yen_mach_sua',
+    'whey protein': 'whey_protein',
+    'whey': 'whey_protein',
+    'sua chua': 'sua_chua_khong_duong',
+    'sua tuoi': 'sua_tuoi_khong_duong',
+    'banh mi': 'banh_mi_thit',
+    'pho bo': 'pho_bo',
+    'bun bo': 'bun_bo_hue',
+    'mi quang': 'mi_quang',
+    'xoi ga': 'xoi_ga',
+    'hanh nhan': 'hat_hanh_nhan',
+  };
+
+  /// Extracts gram/lạng-weighted food entries from text like:
+  /// - "100g cơm 200g thịt lợn"
+  /// - "tính calo 100g com 200g lon"
+  /// - "cơm trắng 150g, ức gà 200g"
+  /// - "2 lạng thịt bò và 150g khoai lang"
+  static List<({FoodCatalogItem item, double grams})> parseGramFoodEntries(
+    String rawText,
+  ) {
+    final rawNorm = _normalize(rawText);
+    if (rawNorm.trim().isEmpty) return const [];
+
+    // Avoid hijacking body-weight / gym-weight queries
+    if (rawNorm.contains('can nang') ||
+        rawNorm.contains('bench') ||
+        rawNorm.contains('squat') ||
+        rawNorm.contains('deadlift') ||
+        rawNorm.contains('1rm')) {
+      return const [];
+    }
+
+    final weightRx = RegExp(
+      r'(?<![a-z0-9])(\d+(?:[.,]\d+)?)\s*(g|gr|gam|gram|lang)(?![a-z])',
+    );
+    if (!weightRx.hasMatch(rawNorm)) return const [];
+
+    final byId = <String, FoodCatalogItem>{
+      for (final f in VietnameseFoodCatalog.items) f.id: f,
+    };
+
+    // Build lookup pairs (longest needle first) combining curated aliases + catalog
+    final pairs = <({String needle, FoodCatalogItem item})>[];
+    final seenNeedles = <String>{};
+    void addPair(String needle, FoodCatalogItem item) {
+      final clean = needle.trim();
+      if (clean.length >= 2 && seenNeedles.add(clean)) {
+        pairs.add((needle: clean, item: item));
+      }
+    }
+
+    for (final entry in _gramAliases.entries) {
+      final item = byId[entry.value];
+      if (item != null) addPair(entry.key, item);
+    }
+    for (final item in VietnameseFoodCatalog.items) {
+      addPair(_normalize(item.name), item);
+      if (item.name.contains('(')) {
+        addPair(_normalize(item.name.split('(').first), item);
+      }
+      addPair(item.id.replaceAll('_', ' '), item);
+    }
+    pairs.sort((a, b) => b.needle.length.compareTo(a.needle.length));
+
+    FoodCatalogItem? matchInSegment(String seg) {
+      final s = seg.trim();
+      if (s.isEmpty) return null;
+      for (final p in pairs) {
+        final rx = RegExp('(?:^| )${RegExp.escape(p.needle)}(?: |\$)');
+        if (rx.hasMatch(s)) return p.item;
+      }
+      return null;
+    }
+
+    // Split into clauses by delimiters (comma, '+', '&', 'va', newline) so
+    // "cơm trắng 150g, ức gà 200g" never crosses clause boundaries!
+    final clauses = rawNorm
+        .split(RegExp(r'[,;+&\n]+|\bva\b'))
+        .map((c) => c.replaceAll(RegExp(r'[\-\(\)\?!\.]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim())
+        .where((c) => c.isNotEmpty)
+        .toList();
+
+    final entries = <({FoodCatalogItem item, double grams})>[];
+    for (final clause in clauses) {
+      final weightMatches = weightRx.allMatches(clause).toList();
+      if (weightMatches.isEmpty) continue;
+
+      for (var i = 0; i < weightMatches.length; i++) {
+        final m = weightMatches[i];
+        final rawVal = double.tryParse(m.group(1)!.replaceAll(',', '.'));
+        final unit = m.group(2)!;
+        if (rawVal == null || rawVal <= 0) continue;
+
+        final grams = unit == 'lang' ? rawVal * 100.0 : rawVal;
+        if (grams < 5 || grams > 3000) continue;
+
+        // 1. Prefer food name immediately AFTER the weight within the same clause (e.g. "100g com")
+        final nextStart = i + 1 < weightMatches.length
+            ? weightMatches[i + 1].start
+            : clause.length;
+        final afterSeg = clause.substring(m.end, nextStart);
+        var matched = matchInSegment(afterSeg);
+
+        // 2. Fallback to food name BEFORE the weight within the same clause (e.g. "com 100g")
+        if (matched == null) {
+          final prevEnd = i > 0 ? weightMatches[i - 1].end : 0;
+          final beforeSeg = clause.substring(prevEnd, m.start);
+          matched = matchInSegment(beforeSeg);
+        }
+
+        if (matched != null) {
+          entries.add((item: matched, grams: grams));
+        }
+      }
+    }
+    return entries;
+  }
+
+  /// Calculates total calories & macros for one or more gram-weighted ingredients
+  /// and produces a rich 1-tap save draft (both combined meal + per-item cards).
+  static CoachReplyDraft? tryParseGramMeal({
+    required String prompt,
+    required HealthSnapshot snapshot,
+  }) {
+    final entries = parseGramFoodEntries(prompt);
+    if (entries.isEmpty) return null;
+
+    var totalKcal = 0;
+    var totalP = 0.0;
+    var totalC = 0.0;
+    var totalF = 0.0;
+    var totalGrams = 0.0;
+
+    final lines = <String>[];
+    final cards = <CoachCardItem>[];
+    final shortNames = <String>[];
+
+    for (final e in entries) {
+      final facts = e.item.toGramFacts(e.grams);
+      final gStr = e.grams == e.grams.roundToDouble()
+          ? '${e.grams.round()}g'
+          : '${e.grams.toStringAsFixed(1)}g';
+      totalKcal += facts.calories;
+      totalP += facts.proteinG;
+      totalC += facts.carbsG;
+      totalF += facts.fatG;
+      totalGrams += e.grams;
+      shortNames.add('${e.item.name.split('(').first.trim()} ($gStr)');
+
+      lines.add(
+        '• **${facts.name}:** **${facts.calories} kcal** · Đạm ${facts.proteinG.toStringAsFixed(1)}g · Carb ${facts.carbsG.toStringAsFixed(1)}g · Béo ${facts.fatG.toStringAsFixed(1)}g',
+      );
+
+      final itemAct = CoachAction(
+        type: CoachActionType.addCustomMeal,
+        label: 'Lưu riêng (${facts.calories} kcal)',
+        payload: jsonEncode({
+          'name': facts.name,
+          'calories': facts.calories,
+          'proteinG': facts.proteinG,
+          'carbsG': facts.carbsG,
+          'fatG': facts.fatG,
+        }),
+      );
+      cards.add(
+        CoachCardItem(
+          title: facts.name,
+          subtitle:
+              'Đạm ${facts.proteinG.toStringAsFixed(1)}g · Carb ${facts.carbsG.toStringAsFixed(1)}g · Béo ${facts.fatG.toStringAsFixed(1)}g',
+          badge: '${facts.calories} kcal',
+          kind: 'food',
+          action: itemAct,
+        ),
+      );
+    }
+
+    totalP = double.parse(totalP.toStringAsFixed(1));
+    totalC = double.parse(totalC.toStringAsFixed(1));
+    totalF = double.parse(totalF.toStringAsFixed(1));
+
+    final kcalLeftBefore = snapshot.calorieGoal - snapshot.caloriesIntake;
+    final kcalLeftAfter = kcalLeftBefore - totalKcal;
+    final budgetLine = kcalLeftAfter >= 0
+        ? '✅ **Phù hợp ngân sách:** Ăn xong bạn vẫn còn **$kcalLeftAfter kcal** hôm nay.'
+        : '⚠️ **Vượt nhẹ ${kcalLeftAfter.abs()} kcal** so với mục tiêu hôm nay — bạn có thể giảm nhẹ tinh bột hoặc đi bộ 20 phút sau bữa ăn.';
+
+    final actions = <CoachAction>[];
+    if (entries.length >= 2) {
+      final combinedName = shortNames.join(' + ');
+      final combinedAct = CoachAction(
+        type: CoachActionType.addCustomMeal,
+        label: 'Lưu cả bữa ($totalKcal kcal)',
+        payload: jsonEncode({
+          'name': combinedName,
+          'calories': totalKcal,
+          'proteinG': totalP,
+          'carbsG': totalC,
+          'fatG': totalF,
+        }),
+      );
+      cards.insert(
+        0,
+        CoachCardItem(
+          title: 'Tổng bữa ăn (${totalGrams.round()}g)',
+          subtitle:
+              'Đạm ${totalP}g · Carb ${totalC}g · Béo ${totalF}g',
+          badge: '$totalKcal kcal',
+          kind: 'food',
+          action: combinedAct,
+        ),
+      );
+      actions.add(combinedAct);
+    } else {
+      actions.add(cards.first.action!);
+    }
+
+    return CoachReplyDraft(
+      title: entries.length >= 2
+          ? 'Tính Calo theo khối lượng · ${entries.length} món ($totalKcal kcal)'
+          : 'Tính Calo · ${entries.first.item.name} (${entries.first.grams.round()}g)',
+      text: 'Bảng tính dinh dưỡng chính xác theo khối lượng bạn nhập:\n'
+          '${lines.join('\n')}\n\n'
+          '📊 **Tổng cộng (${totalGrams.round()}g):** **$totalKcal kcal** · Đạm **${totalP}g** · Carb **${totalC}g** · Béo **${totalF}g**\n'
+          '$budgetLine\n\n'
+          'Bấm nút bên dưới để **lưu ngay vào Nhật ký ăn uống**:',
+      metrics: [
+        CoachMetricChip(
+          label: 'Tổng Calo',
+          value: '$totalKcal kcal',
+          isHighlight: true,
+        ),
+        CoachMetricChip(label: 'Đạm', value: '${totalP}g'),
+        CoachMetricChip(label: 'Carb', value: '${totalC}g'),
+        CoachMetricChip(label: 'Béo', value: '${totalF}g'),
+      ],
+      cards: cards,
+      actions: actions,
+      followUps: const [
+        'Kiểm tra lượng Đạm & Macro hôm nay',
+        'Gợi ý bữa ăn tiếp theo hợp Calo',
+      ],
     );
   }
 

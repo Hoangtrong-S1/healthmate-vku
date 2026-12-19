@@ -315,4 +315,60 @@ void main() {
       );
     });
   }
+
+  testWidgets('FoodPickerSheet supports searching "thịt lợn" and entering exact grams (200g)', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    PickedFoodResult? picked;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () async {
+                picked = await showVietnameseFoodPickerSheet(
+                  context,
+                  initialMealType: MealType.lunch,
+                  recentFoods: const [],
+                  prefs: prefs,
+                );
+              },
+              child: const Text('Open Picker'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Picker'));
+    await tester.pumpAndSettle();
+
+    // Synonym search: "thit lon" finds "Thịt heo nạc luộc"
+    await tester.enterText(find.byType(TextField).first, 'thit lon');
+    await tester.pumpAndSettle();
+    expect(find.text('Thịt heo nạc luộc'), findsOneWidget);
+
+    await tester.tap(find.text('Thịt heo nạc luộc'));
+    await tester.pumpAndSettle();
+
+    // Enter exact 200g directly into portion_grams_input
+    await tester.enterText(find.byKey(const Key('portion_grams_input')), '200');
+    await tester.pumpAndSettle();
+
+    // Base is 100g = 195 kcal -> 200g = 390 kcal
+    final pork = VietnameseFoodCatalog.items.firstWhere((e) => e.id == 'thit_heo_luoc');
+    final expectedKcal = (pork.calories * 2).round();
+    final confirmBtn = find.text('Thêm vào Bữa trưa (+$expectedKcal kcal)');
+    expect(confirmBtn, findsOneWidget);
+
+    await tester.ensureVisible(confirmBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(confirmBtn);
+    await tester.pumpAndSettle();
+
+    expect(picked, isNotNull);
+    expect(picked!.facts.calories, expectedKcal);
+  });
 }
