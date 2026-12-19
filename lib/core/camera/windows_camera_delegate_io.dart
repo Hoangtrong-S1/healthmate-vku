@@ -43,7 +43,7 @@ class _WindowsWebcamCameraDelegate extends ImagePickerCameraDelegate {
         DialogRoute<XFile?>(
           context: overlayCtx,
           barrierDismissible: false,
-          builder: (_) => const _WindowsWebcamDialog(),
+          builder: (_) => const WindowsWebcamDialog(),
         ),
       );
     } finally {
@@ -60,14 +60,19 @@ class _WindowsWebcamCameraDelegate extends ImagePickerCameraDelegate {
   }
 }
 
-class _WindowsWebcamDialog extends StatefulWidget {
-  const _WindowsWebcamDialog();
+/// Live webcam capture dialog for Windows Desktop.
+///
+/// Uses explicit finite dimensions instead of [Dialog]'s [IntrinsicWidth] so
+/// `Texture` widgets returned by `camera_windows` always lay out cleanly at
+/// any desktop window width (narrow portrait or wide landscape).
+class WindowsWebcamDialog extends StatefulWidget {
+  const WindowsWebcamDialog({super.key});
 
   @override
-  State<_WindowsWebcamDialog> createState() => _WindowsWebcamDialogState();
+  State<WindowsWebcamDialog> createState() => _WindowsWebcamDialogState();
 }
 
-class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
+class _WindowsWebcamDialogState extends State<WindowsWebcamDialog> {
   List<CameraDescription> _cameras = const [];
   int _selectedIdx = 0;
   int _cameraId = -1;
@@ -117,10 +122,12 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
   }
 
   Future<void> _disposeCurrentCamera() async {
-    await _initSub?.cancel();
+    final initSub = _initSub;
+    final errSub = _errSub;
     _initSub = null;
-    await _errSub?.cancel();
     _errSub = null;
+    if (initSub != null) unawaited(initSub.cancel());
+    if (errSub != null) unawaited(errSub.cancel());
     if (_cameraId >= 0) {
       final id = _cameraId;
       _cameraId = -1;
@@ -194,7 +201,7 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
       setState(() {
         _initializing = false;
         _error =
-            'Khởi tạo webcam quá thời gian. Hãy kiểm tra quyền truy cập Camera của Windows (Settings -> Privacy & security -> Camera -> Let desktop apps access your camera).';
+            'Khởi tạo webcam quá thời gian. Hãy kiểm tra quyền truy cập Camera trong Windows Settings -> Privacy & security -> Camera.';
       });
     } catch (e) {
       await _disposeCurrentCamera();
@@ -226,6 +233,11 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
     }
   }
 
+  Future<void> _close() async {
+    await _disposeCurrentCamera();
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   void dispose() {
     unawaited(_disposeCurrentCamera());
@@ -234,141 +246,162 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final ratio = _previewSize.height > 0
-        ? _previewSize.width / _previewSize.height
-        : 16 / 9;
+    final screen = MediaQuery.sizeOf(context);
+    final dialogWidth = (screen.width - 32).clamp(280.0, 560.0);
+    final previewWidth = dialogWidth - 32;
+    final ratio = (_previewSize.height > 0
+            ? _previewSize.width / _previewSize.height
+            : 16 / 9)
+        .clamp(0.75, 2.0);
+    final maxPreviewHeight = (screen.height * 0.48).clamp(180.0, 360.0);
+    final previewHeight = (previewWidth / ratio).clamp(180.0, maxPreviewHeight);
 
-    return Dialog(
-      insetPadding: const EdgeInsets.all(20),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.camera_alt_rounded, color: AppColors.primary),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Chụp ảnh trực tiếp (Camera)',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+    return Center(
+      child: Material(
+        color: Theme.of(context).colorScheme.surface,
+        elevation: 10,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: dialogWidth,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.camera_alt_rounded,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Chụp ảnh trực tiếp (Camera)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  if (_cameras.length > 1)
-                    IconButton(
-                      tooltip: 'Đổi camera',
-                      onPressed: _initializing || _capturing
-                          ? null
-                          : () =>
-                              _openCamera((_selectedIdx + 1) % _cameras.length),
-                      icon: const Icon(Icons.cameraswitch_rounded),
-                    ),
-                  IconButton(
-                    tooltip: 'Đóng',
-                    onPressed: () async {
-                      await _disposeCurrentCamera();
-                      if (context.mounted) Navigator.of(context).pop();
-                    },
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  color: Colors.black,
-                  constraints: const BoxConstraints(maxHeight: 400),
-                  width: double.infinity,
-                  child: _error != null
-                      ? Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.videocam_off_rounded,
-                                color: Colors.white70,
-                                size: 42,
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                _error!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                              const SizedBox(height: 12),
-                              OutlinedButton.icon(
-                                onPressed: _bootCameras,
-                                icon: const Icon(Icons.refresh_rounded),
-                                label: const Text('Thử mở lại Camera'),
-                              ),
-                            ],
-                          ),
-                        )
-                      : _initializing || _cameraId < 0
-                          ? const SizedBox(
-                              height: 260,
-                              child: Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    CircularProgressIndicator(),
-                                    SizedBox(height: 12),
-                                    Text(
-                                      'Đang mở webcam...',
-                                      style: TextStyle(color: Colors.white70),
-                                    ),
-                                  ],
+                    if (_cameras.length > 1)
+                      IconButton(
+                        tooltip: 'Đổi camera',
+                        onPressed: _initializing || _capturing
+                            ? null
+                            : () => _openCamera(
+                                  (_selectedIdx + 1) % _cameras.length,
                                 ),
-                              ),
-                            )
-                          : AspectRatio(
-                              aspectRatio: ratio.clamp(0.75, 2.0),
-                              child: CameraPlatform.instance.buildPreview(
-                                _cameraId,
-                              ),
-                            ),
+                        icon: const Icon(Icons.cameraswitch_rounded),
+                      ),
+                    IconButton(
+                      tooltip: 'Đóng',
+                      onPressed: _close,
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () async {
-                      await _disposeCurrentCamera();
-                      if (context.mounted) Navigator.of(context).pop();
-                    },
-                    child: const Text('Hủy'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: (_error != null || _initializing || _capturing)
-                        ? null
-                        : _capture,
-                    icon: _capturing
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    color: Colors.black,
+                    width: previewWidth,
+                    height: previewHeight,
+                    alignment: Alignment.center,
+                    child: _error != null
+                        ? Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.videocam_off_rounded,
+                                    color: Colors.white70,
+                                    size: 38,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _error!,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: _bootCameras,
+                                    icon: const Icon(Icons.refresh_rounded),
+                                    label: const Text('Thử mở lại Camera'),
+                                  ),
+                                ],
+                              ),
                             ),
                           )
-                        : const Icon(Icons.camera_rounded),
-                    label: Text(_capturing ? 'Đang chụp...' : 'Chụp ảnh'),
+                        : _initializing || _cameraId < 0
+                            ? const Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CircularProgressIndicator(),
+                                  SizedBox(height: 12),
+                                  Text(
+                                    'Đang mở webcam...',
+                                    style: TextStyle(color: Colors.white70),
+                                  ),
+                                ],
+                              )
+                            : SizedBox(
+                                width: previewWidth,
+                                height: previewHeight,
+                                child: CameraPlatform.instance.buildPreview(
+                                  _cameraId,
+                                ),
+                              ),
                   ),
-                ],
-              ),
-            ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: _close,
+                      child: const Text('Hủy'),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                        ),
+                        onPressed:
+                            (_error != null || _initializing || _capturing)
+                                ? null
+                                : _capture,
+                        icon: _capturing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.camera_rounded),
+                        label: Text(
+                          _capturing ? 'Đang chụp...' : 'Chụp ảnh',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

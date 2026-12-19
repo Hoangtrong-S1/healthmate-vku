@@ -462,6 +462,9 @@ class _NutritionPageState extends State<NutritionPage> {
             child: const Text('Hủy'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(96, 42),
+            ),
             onPressed: () => Navigator.pop(ctx, codeCtrl.text.trim()),
             child: const Text('Tra cứu'),
           ),
