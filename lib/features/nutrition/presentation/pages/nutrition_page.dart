@@ -6,6 +6,7 @@ import 'package:healthmate_vku/features/auth/domain/entities/user_profile.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/widgets/weekly_bar_chart.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/platform_mlkit.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_state.dart';
@@ -299,12 +300,18 @@ class _NutritionPageState extends State<NutritionPage> {
                       child: _ActionButton(
                         icon: Icons.qr_code_scanner_rounded,
                         label: 'Mã vạch',
-                        onTap: () => _pickSourceAndRun(
-                          context,
-                          (src) => context
-                              .read<NutritionCubit>()
-                              .scanBarcode(source: src),
-                        ),
+                        onTap: () {
+                          if (!isMobileMlKitSupported) {
+                            _showDesktopBarcodeDialog(context);
+                          } else {
+                            _pickSourceAndRun(
+                              context,
+                              (src) => context
+                                  .read<NutritionCubit>()
+                                  .scanBarcode(source: src),
+                            );
+                          }
+                        },
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -371,17 +378,21 @@ class _NutritionPageState extends State<NutritionPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.camera_alt_outlined),
-              title: const Text('Chụp ảnh trực tiếp (Camera)'),
-              onTap: () {
-                Navigator.pop(ctx);
-                action(ImageSource.camera);
-              },
-            ),
+            if (isMobileMlKitSupported)
+              ListTile(
+                leading: const Icon(Icons.camera_alt_outlined),
+                title: const Text('Chụp ảnh trực tiếp (Camera)'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  action(ImageSource.camera);
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: const Text('Chọn ảnh từ thư viện'),
+              subtitle: !isMobileMlKitSupported
+                  ? const Text('Chọn ảnh có sẵn từ máy tính (Windows/Web)')
+                  : null,
               onTap: () {
                 Navigator.pop(ctx);
                 action(ImageSource.gallery);
@@ -391,6 +402,76 @@ class _NutritionPageState extends State<NutritionPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _showDesktopBarcodeDialog(BuildContext context) async {
+    final codeCtrl = TextEditingController();
+    final nutritionCubit = context.read<NutritionCubit>();
+    const quickSamples = <MapEntry<String, String>>[
+      MapEntry('TH true MILK', '8935217400058'),
+      MapEntry('Vinamilk', '8934673101122'),
+      MapEntry('Mì Hảo Hảo', '8934563138165'),
+      MapEntry('Milo 180ml', '8934804026218'),
+      MapEntry('Nutella', '3017620422003'),
+    ];
+
+    final submitted = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tra cứu mã vạch sản phẩm'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: codeCtrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Nhập hoặc dán mã EAN-13 / UPC',
+                  hintText: 'Ví dụ: 8935217400058',
+                  prefixIcon: Icon(Icons.qr_code_2_rounded),
+                ),
+                onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Thử nhanh mã phổ biến:',
+                style: Theme.of(ctx).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: quickSamples
+                    .map(
+                      (s) => ActionChip(
+                        label: Text(s.key),
+                        onPressed: () => Navigator.pop(ctx, s.value),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, codeCtrl.text.trim()),
+            child: const Text('Tra cứu'),
+          ),
+        ],
+      ),
+    );
+    codeCtrl.dispose();
+    if (submitted != null && submitted.isNotEmpty && mounted) {
+      await nutritionCubit.lookupBarcodeCode(submitted);
+    }
   }
 
   Future<void> _showMealDialog(

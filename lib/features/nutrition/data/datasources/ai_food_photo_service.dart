@@ -114,8 +114,12 @@ class AiFoodPhotoService {
   Future<PickedFoodPhoto?> pickPhoto({
     ImageSource source = ImageSource.camera,
   }) async {
+    final effectiveSource =
+        (!isMobileMlKitSupported && source == ImageSource.camera)
+            ? ImageSource.gallery
+            : source;
     final file = await _picker.pickImage(
-      source: source,
+      source: effectiveSource,
       maxWidth: 1024,
       imageQuality: 80,
     );

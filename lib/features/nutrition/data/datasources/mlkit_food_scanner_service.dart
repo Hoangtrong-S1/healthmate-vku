@@ -119,22 +119,29 @@ class MlKitFoodScannerService {
   Future<LabelScanOutcome> scanNutritionLabelOutcome({
     ImageSource source = ImageSource.camera,
   }) async {
-    if (!isMobileMlKitSupported) {
-      throw UnsupportedError(
-        'Quét nhãn OCR ML Kit chạy trên Android/iOS. Trên Web/Windows hãy dùng "Kho món Việt", "AI Vision" hoặc "Thêm tay".',
-      );
-    }
-    final file = await _picker.pickImage(source: source, maxWidth: 1600);
+    final effectiveSource =
+        (!isMobileMlKitSupported && source == ImageSource.camera)
+            ? ImageSource.gallery
+            : source;
+    final file = await _picker.pickImage(source: effectiveSource, maxWidth: 1600);
     if (file == null) return const LabelScanOutcome(cancelled: true);
 
-    final text = await recognizeTextAtPath(file.path);
-    final parsed =
-        (text != null && text.trim().isNotEmpty) ? NutritionLabelParser.parse(text) : null;
-    if (parsed != null) {
-      return LabelScanOutcome(facts: parsed, imagePath: file.path, fileName: file.name);
+    if (isMobileMlKitSupported) {
+      final text = await recognizeTextAtPath(file.path);
+      final parsed = (text != null && text.trim().isNotEmpty)
+          ? NutritionLabelParser.parse(text)
+          : null;
+      if (parsed != null) {
+        return LabelScanOutcome(
+          facts: parsed,
+          imagePath: file.path,
+          fileName: file.name,
+        );
+      }
     }
 
-    // Return picked image bytes so caller can fall back to Cloud Vision label reading.
+    // On Desktop/Web (or when on-device OCR couldn't parse a complex label),
+    // return picked image bytes so caller can use Cloud AI Vision label reader.
     final bytes = await file.readAsBytes();
     return LabelScanOutcome(
       imagePath: file.path,

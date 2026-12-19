@@ -171,25 +171,14 @@ class NutritionCubit extends Cubit<NutritionState> {
     await loadForDate(userId: userId, date: state.selectedDate);
   }
 
-  Future<void> scanBarcode({ImageSource source = ImageSource.camera}) async {
+  Future<void> lookupBarcodeCode(String rawCode) async {
+    final code = rawCode.replaceAll(RegExp(r'\s+'), '').trim();
+    if (code.isEmpty) {
+      emit(state.copyWith(message: 'Vui lòng nhập mã vạch sản phẩm.'));
+      return;
+    }
     emit(state.copyWith(isScanning: true, clearMessage: true));
     try {
-      final outcome = await _scanner.scanBarcodeOutcome(source: source);
-      if (outcome.cancelled) {
-        emit(state.copyWith(isScanning: false));
-        return;
-      }
-      final code = outcome.barcode;
-      if (code == null) {
-        emit(
-          state.copyWith(
-            isScanning: false,
-            message:
-                'Không phát hiện mã vạch rõ nét trong ảnh. Hãy chụp gần, đủ sáng và thẳng hàng mã vạch nhé.',
-          ),
-        );
-        return;
-      }
       final res = await _repository.lookupBarcode(code);
       res.fold(
         (_) => emit(
@@ -220,7 +209,37 @@ class NutritionCubit extends Cubit<NutritionState> {
       emit(
         state.copyWith(
           isScanning: false,
-          message: 'Lỗi quét mã vạch ML Kit: $e',
+          message: 'Lỗi tra cứu mã vạch: $e',
+        ),
+      );
+    }
+  }
+
+  Future<void> scanBarcode({ImageSource source = ImageSource.camera}) async {
+    emit(state.copyWith(isScanning: true, clearMessage: true));
+    try {
+      final outcome = await _scanner.scanBarcodeOutcome(source: source);
+      if (outcome.cancelled) {
+        emit(state.copyWith(isScanning: false));
+        return;
+      }
+      final code = outcome.barcode;
+      if (code == null) {
+        emit(
+          state.copyWith(
+            isScanning: false,
+            message:
+                'Không phát hiện mã vạch rõ nét trong ảnh. Hãy chụp gần, đủ sáng và thẳng hàng mã vạch nhé.',
+          ),
+        );
+        return;
+      }
+      await lookupBarcodeCode(code);
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isScanning: false,
+          message: 'Lỗi quét mã vạch: $e',
         ),
       );
     }
