@@ -1,15 +1,20 @@
 import 'dart:convert';
 
 import 'package:healthmate_vku/core/database/app_database.dart';
+import 'package:healthmate_vku/core/sync/offline_sync_engine.dart';
 import 'package:healthmate_vku/core/utils/date_utils.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:sqflite/sqflite.dart';
 
 class NutritionLocalDataSource {
-  const NutritionLocalDataSource(this._database);
+  const NutritionLocalDataSource(
+    this._database, {
+    void Function()? onMutationQueued,
+  }) : _onMutationQueued = onMutationQueued;
 
   final AppDatabase _database;
+  final void Function()? _onMutationQueued;
 
   Database get _db => _database.db;
 
@@ -151,49 +156,65 @@ class NutritionLocalDataSource {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
 
-    await _db.insert('sync_queue', {
-      'table_name': 'meal_logs',
-      'record_id': meal.id,
-      'operation': 'upsert',
-      'payload_json': jsonEncode({
-        'id': meal.id,
-        'user_id': meal.userId,
-        'name': meal.name,
-        'meal_type': meal.mealType.code,
-        'calories': meal.calories,
-        'protein_g': meal.proteinG,
-        'carbs_g': meal.carbsG,
-        'fat_g': meal.fatG,
-        'source': meal.source,
-        'barcode': meal.barcode,
-        'logged_at': meal.loggedAt.toIso8601String(),
-        'is_deleted': false,
-        'updated_at': now,
-      }),
-      'created_at': now,
-      'retry_count': 0,
-    });
+    if (meal.userId != kOfflineGuestUserId) {
+      await _db.insert('sync_queue', {
+        'table_name': 'meal_logs',
+        'record_id': meal.id,
+        'operation': 'upsert',
+        'payload_json': jsonEncode({
+          'id': meal.id,
+          'user_id': meal.userId,
+          'name': meal.name,
+          'meal_type': meal.mealType.code,
+          'calories': meal.calories,
+          'protein_g': meal.proteinG,
+          'carbs_g': meal.carbsG,
+          'fat_g': meal.fatG,
+          'source': meal.source,
+          'barcode': meal.barcode,
+          'logged_at': meal.loggedAt.toIso8601String(),
+          'is_deleted': false,
+          'updated_at': now,
+        }),
+        'created_at': now,
+        'retry_count': 0,
+      });
+      _onMutationQueued?.call();
+    }
   }
 
   Future<void> softDeleteMeal(String mealId) async {
     final now = DateTime.now().toIso8601String();
+    final existing = await _db.query(
+      'meal_logs',
+      columns: ['user_id'],
+      where: 'id = ?',
+      whereArgs: [mealId],
+      limit: 1,
+    );
+    final ownerId =
+        existing.isNotEmpty ? existing.first['user_id'] as String? : null;
     await _db.update(
       'meal_logs',
       {'is_deleted': 1, 'is_synced': 0, 'updated_at': now},
       where: 'id = ?',
       whereArgs: [mealId],
     );
-    await _db.insert('sync_queue', {
-      'table_name': 'meal_logs',
-      'record_id': mealId,
-      'operation': 'delete',
-      'payload_json': jsonEncode({
-        'id': mealId,
-        'is_deleted': true,
-        'updated_at': now,
-      }),
-      'created_at': now,
-      'retry_count': 0,
-    });
+    if (ownerId != kOfflineGuestUserId) {
+      await _db.insert('sync_queue', {
+        'table_name': 'meal_logs',
+        'record_id': mealId,
+        'operation': 'delete',
+        'payload_json': jsonEncode({
+          'id': mealId,
+          if (ownerId != null) 'user_id': ownerId,
+          'is_deleted': true,
+          'updated_at': now,
+        }),
+        'created_at': now,
+        'retry_count': 0,
+      });
+      _onMutationQueued?.call();
+    }
   }
 }

@@ -1,14 +1,19 @@
 import 'dart:convert';
 
 import 'package:healthmate_vku/core/database/app_database.dart';
+import 'package:healthmate_vku/core/sync/offline_sync_engine.dart';
 import 'package:healthmate_vku/core/utils/date_utils.dart';
 import 'package:healthmate_vku/features/health_tracking/domain/entities/health_logs.dart';
 import 'package:sqflite/sqflite.dart';
 
 class HealthLocalDataSource {
-  const HealthLocalDataSource(this._database);
+  const HealthLocalDataSource(
+    this._database, {
+    void Function()? onMutationQueued,
+  }) : _onMutationQueued = onMutationQueued;
 
   final AppDatabase _database;
+  final void Function()? _onMutationQueued;
 
   Database get _db => _database.db;
 
@@ -17,7 +22,12 @@ class HealthLocalDataSource {
     required String recordId,
     required String operation,
     required Map<String, Object?> payload,
+    String? userId,
   }) async {
+    final ownerId = userId ?? payload['user_id'] as String?;
+    if (ownerId == kOfflineGuestUserId) {
+      return;
+    }
     await _db.insert('sync_queue', {
       'table_name': tableName,
       'record_id': recordId,
@@ -26,11 +36,25 @@ class HealthLocalDataSource {
       'created_at': DateTime.now().toIso8601String(),
       'retry_count': 0,
     });
+    _onMutationQueued?.call();
   }
 
-  Future<int> getPendingSyncCount() async {
-    final res = await _db.rawQuery('SELECT COUNT(*) AS cnt FROM sync_queue');
-    return (res.first['cnt'] as num?)?.toInt() ?? 0;
+  Future<int> getPendingSyncCount({String? userId}) async {
+    if (userId == kOfflineGuestUserId) return 0;
+    final rows = await _db.query('sync_queue', columns: ['payload_json']);
+    int count = 0;
+    for (final row in rows) {
+      try {
+        final decoded =
+            jsonDecode(row['payload_json']! as String) as Map<String, dynamic>;
+        final ownerId =
+            (decoded['user_id'] as String?) ?? (decoded['id'] as String?);
+        if (ownerId == kOfflineGuestUserId) continue;
+        if (userId != null && ownerId != null && ownerId != userId) continue;
+      } catch (_) {}
+      count++;
+    }
+    return count;
   }
 
   Future<DailyHealthSummary> getDailySummary({
@@ -86,7 +110,7 @@ class HealthLocalDataSource {
       limit: 1,
     );
 
-    final pending = await getPendingSyncCount();
+    final pending = await getPendingSyncCount(userId: userId);
 
     return DailyHealthSummary(
       date: AppDateUtils.startOfDay(date),
@@ -389,6 +413,15 @@ class HealthLocalDataSource {
       throw ArgumentError('Unsupported table: $tableName');
     }
     final now = DateTime.now().toIso8601String();
+    final existing = await _db.query(
+      tableName,
+      columns: ['user_id'],
+      where: 'id = ?',
+      whereArgs: [recordId],
+      limit: 1,
+    );
+    final ownerId =
+        existing.isNotEmpty ? existing.first['user_id'] as String? : null;
     await _db.update(
       tableName,
       {'is_deleted': 1, 'is_synced': 0, 'updated_at': now},
@@ -399,7 +432,13 @@ class HealthLocalDataSource {
       tableName: tableName,
       recordId: recordId,
       operation: 'delete',
-      payload: {'id': recordId, 'is_deleted': true, 'updated_at': now},
+      userId: ownerId,
+      payload: {
+        'id': recordId,
+        if (ownerId != null) 'user_id': ownerId,
+        'is_deleted': true,
+        'updated_at': now,
+      },
     );
   }
 }

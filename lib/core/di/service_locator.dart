@@ -86,6 +86,7 @@ Future<void> initDependencies({
       () => AuthRepositoryImpl(
         localDataSource: sl<AuthLocalDataSource>(),
         remoteDataSource: sl<AuthRemoteDataSource>(),
+        onMutationQueued: () => sl<SyncCubit>().scheduleAutoSync(),
       ),
     )
     ..registerLazySingleton(() => GetCurrentProfileUseCase(sl<AuthRepository>()))
@@ -108,7 +109,10 @@ Future<void> initDependencies({
   // Feature: Health Tracking & Dashboard
   sl
     ..registerLazySingleton<HealthLocalDataSource>(
-      () => HealthLocalDataSource(sl<AppDatabase>()),
+      () => HealthLocalDataSource(
+        sl<AppDatabase>(),
+        onMutationQueued: () => sl<SyncCubit>().scheduleAutoSync(),
+      ),
     )
     ..registerLazySingleton<HealthRepository>(
       () => HealthRepositoryImpl(
@@ -140,7 +144,10 @@ Future<void> initDependencies({
   // Feature: Nutrition & On-Device ML Kit Scanner
   sl
     ..registerLazySingleton<NutritionLocalDataSource>(
-      () => NutritionLocalDataSource(sl<AppDatabase>()),
+      () => NutritionLocalDataSource(
+        sl<AppDatabase>(),
+        onMutationQueued: () => sl<SyncCubit>().scheduleAutoSync(),
+      ),
     )
     ..registerLazySingleton<OpenFoodFactsDataSource>(
       () => OpenFoodFactsDataSource(),

@@ -459,9 +459,16 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(FilledButton, 'Xóa'));
           await tester.pump();
-          await tester.runAsync(() async {
-            await Future<void>.delayed(const Duration(milliseconds: 250));
-          });
+          for (var i = 0; i < 50; i++) {
+            await tester.runAsync(() async {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            });
+            await tester.pump();
+            if (!healthCubit.state.isLoading &&
+                healthCubit.state.recentWorkouts.length < 3) {
+              break;
+            }
+          }
           await tester.pumpAndSettle();
           expect(find.text('Lịch sử tập luyện (0)'), findsOneWidget);
         } finally {
@@ -911,9 +918,16 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Chạy nhẹ quanh KTX');
     await tester.tap(find.text('Lưu vào lịch sử'));
     await tester.pump();
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
+    for (var i = 0; i < 50; i++) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+      if (!healthCubit.state.isLoading &&
+          healthCubit.state.recentWorkouts.isNotEmpty) {
+        break;
+      }
+    }
     await tester.pumpAndSettle();
 
     expect(healthCubit.state.recentWorkouts.length, 1);

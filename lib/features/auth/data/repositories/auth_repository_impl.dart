@@ -1,5 +1,6 @@
 import 'package:dartz/dartz.dart';
 import 'package:healthmate_vku/core/error/failures.dart';
+import 'package:healthmate_vku/core/sync/offline_sync_engine.dart';
 import 'package:healthmate_vku/features/auth/data/datasources/auth_local_datasource.dart';
 import 'package:healthmate_vku/features/auth/data/datasources/auth_remote_datasource.dart';
 import 'package:healthmate_vku/features/auth/data/models/user_profile_model.dart';
@@ -10,13 +11,16 @@ class AuthRepositoryImpl implements AuthRepository {
   const AuthRepositoryImpl({
     required AuthLocalDataSource localDataSource,
     required AuthRemoteDataSource remoteDataSource,
+    void Function()? onMutationQueued,
   })  : _local = localDataSource,
-        _remote = remoteDataSource;
+        _remote = remoteDataSource,
+        _onMutationQueued = onMutationQueued;
 
-  static const String offlineGuestId = '00000000-0000-0000-0000-000000000001';
+  static const String offlineGuestId = kOfflineGuestUserId;
 
   final AuthLocalDataSource _local;
   final AuthRemoteDataSource _remote;
+  final void Function()? _onMutationQueued;
 
   @override
   Future<Either<Failure, UserProfile?>> getCurrentProfile() async {
@@ -134,7 +138,9 @@ class AuthRepositoryImpl implements AuthRepository {
         try {
           await _remote.upsertProfile(model);
         } catch (_) {
-          // Local update succeeded; remote sync will reconcile when online.
+          // Local update succeeded; enqueue for OfflineSyncEngine retry when online.
+          await _local.enqueueProfileSync(model);
+          _onMutationQueued?.call();
         }
       }
       return Right(model);

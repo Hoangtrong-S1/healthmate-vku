@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:healthmate_vku/core/sync/offline_sync_engine.dart';
+import 'package:healthmate_vku/core/sync/sync_cubit.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/dashboard_page.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/profile_page.dart';
+import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
 import 'package:healthmate_vku/features/workout/presentation/pages/workout_hub_page.dart';
 
 class AppShellPage extends StatefulWidget {
@@ -39,9 +44,42 @@ class _AppShellPageState extends State<AppShellPage> {
   @override
   void initState() {
     super.initState();
-    final userId = context.read<AuthCubit>().currentProfile?.id;
-    if (userId != null) {
-      context.read<HealthCubit>().loadDashboard(userId);
+    final profile = context.read<AuthCubit>().currentProfile;
+    if (profile != null) {
+      context.read<HealthCubit>().loadDashboard(profile.id);
+      if (profile.id != kOfflineGuestUserId) {
+        unawaited(_syncAndRefresh(profile.id));
+      }
+    }
+  }
+
+  Future<void> _syncAndRefresh(String userId) async {
+    SyncCubit? syncCubit;
+    HealthCubit? healthCubit;
+    NutritionCubit? nutritionCubit;
+    AuthCubit? authCubit;
+    try {
+      syncCubit = context.read<SyncCubit>();
+    } catch (_) {}
+    try {
+      healthCubit = context.read<HealthCubit>();
+    } catch (_) {}
+    try {
+      nutritionCubit = context.read<NutritionCubit>();
+    } catch (_) {}
+    try {
+      authCubit = context.read<AuthCubit>();
+    } catch (_) {}
+
+    if (syncCubit == null) return;
+    final report = await syncCubit.syncNow(pullRemote: true);
+    if (!mounted) return;
+    if (report.pulledCount > 0 || report.pushedCount > 0) {
+      await healthCubit?.loadDashboard(userId);
+      await nutritionCubit?.loadForDate(
+        userId: userId,
+        profile: authCubit?.currentProfile,
+      );
     }
   }
 

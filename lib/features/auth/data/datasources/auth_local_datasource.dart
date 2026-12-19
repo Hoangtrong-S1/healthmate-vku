@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:healthmate_vku/core/database/app_database.dart';
+import 'package:healthmate_vku/core/sync/offline_sync_engine.dart';
 import 'package:healthmate_vku/features/auth/data/models/user_profile_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
@@ -8,6 +11,7 @@ abstract class AuthLocalDataSource {
   Future<void> setActiveUserId(String? userId);
   Future<UserProfileModel?> getProfile(String userId);
   Future<void> saveProfile(UserProfileModel profile);
+  Future<void> enqueueProfileSync(UserProfileModel profile);
 }
 
 class AuthLocalDataSourceImpl implements AuthLocalDataSource {
@@ -52,5 +56,18 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
       profile.toDbMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  @override
+  Future<void> enqueueProfileSync(UserProfileModel profile) async {
+    if (profile.id == kOfflineGuestUserId) return;
+    await _database.db.insert('sync_queue', {
+      'table_name': 'user_profiles',
+      'record_id': profile.id,
+      'operation': 'upsert',
+      'payload_json': jsonEncode(profile.toSupabaseMap()),
+      'created_at': DateTime.now().toIso8601String(),
+      'retry_count': 0,
+    });
   }
 }
