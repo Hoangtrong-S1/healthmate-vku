@@ -8,27 +8,32 @@ class SyncState extends Equatable {
   const SyncState({
     this.isSyncing = false,
     this.pendingCount = 0,
+    this.hasCloudSession = true,
     this.lastReport,
   });
 
   final bool isSyncing;
   final int pendingCount;
+  final bool hasCloudSession;
   final SyncReport? lastReport;
 
   SyncState copyWith({
     bool? isSyncing,
     int? pendingCount,
+    bool? hasCloudSession,
     SyncReport? lastReport,
+    bool clearReport = false,
   }) {
     return SyncState(
       isSyncing: isSyncing ?? this.isSyncing,
       pendingCount: pendingCount ?? this.pendingCount,
-      lastReport: lastReport ?? this.lastReport,
+      hasCloudSession: hasCloudSession ?? this.hasCloudSession,
+      lastReport: clearReport ? null : (lastReport ?? this.lastReport),
     );
   }
 
   @override
-  List<Object?> get props => [isSyncing, pendingCount, lastReport];
+  List<Object?> get props => [isSyncing, pendingCount, hasCloudSession, lastReport];
 }
 
 class SyncCubit extends Cubit<SyncState> {
@@ -41,7 +46,12 @@ class SyncCubit extends Cubit<SyncState> {
     await _engine.purgeGuestQueueItems();
     final pending = await _engine.getPendingCount();
     if (!isClosed) {
-      emit(state.copyWith(pendingCount: pending));
+      emit(
+        state.copyWith(
+          pendingCount: pending,
+          hasCloudSession: _engine.hasCloudSession,
+        ),
+      );
     }
     _engine.startListening(
       onSynced: (report) {
@@ -50,6 +60,7 @@ class SyncCubit extends Cubit<SyncState> {
             state.copyWith(
               isSyncing: false,
               pendingCount: report.remainingCount,
+              hasCloudSession: _engine.hasCloudSession,
               lastReport: report,
             ),
           );
@@ -58,10 +69,30 @@ class SyncCubit extends Cubit<SyncState> {
     );
   }
 
+  Future<void> resetForSessionChange({String? userId}) async {
+    _autoSyncTimer?.cancel();
+    final pending = await _engine.getPendingCount(userId: userId);
+    if (!isClosed) {
+      emit(
+        state.copyWith(
+          isSyncing: false,
+          pendingCount: pending,
+          hasCloudSession: _engine.hasCloudSession,
+          clearReport: true,
+        ),
+      );
+    }
+  }
+
   Future<void> refreshPending({String? userId}) async {
     final pending = await _engine.getPendingCount(userId: userId);
     if (!isClosed) {
-      emit(state.copyWith(pendingCount: pending));
+      emit(
+        state.copyWith(
+          pendingCount: pending,
+          hasCloudSession: _engine.hasCloudSession,
+        ),
+      );
     }
   }
 
@@ -89,6 +120,7 @@ class SyncCubit extends Cubit<SyncState> {
         state.copyWith(
           isSyncing: false,
           pendingCount: report.remainingCount,
+          hasCloudSession: _engine.hasCloudSession,
           lastReport: report,
         ),
       );

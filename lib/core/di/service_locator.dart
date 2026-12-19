@@ -103,6 +103,8 @@ Future<void> initDependencies({
         continueGuest: sl<ContinueGuestUseCase>(),
         updateProfile: sl<UpdateProfileUseCase>(),
         signOut: sl<SignOutUseCase>(),
+        onSessionChanged: (uid) =>
+            sl<SyncCubit>().resetForSessionChange(userId: uid),
       ),
     );
 

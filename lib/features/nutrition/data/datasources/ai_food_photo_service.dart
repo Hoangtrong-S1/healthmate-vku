@@ -159,6 +159,7 @@ class AiFoodPhotoService {
     String? fileName,
     List<int>? imageBytes,
     String? question,
+    String scanMode = 'food',
   }) async {
     final sw = Stopwatch()..start();
     String? fallbackReason;
@@ -171,7 +172,8 @@ class AiFoodPhotoService {
     if (!online) {
       fallbackReason = 'Không có kết nối mạng';
     } else if (!hasCloudSession) {
-      fallbackReason = 'Đang dùng chế độ Khách Offline (chưa đăng nhập Supabase)';
+      fallbackReason =
+          'Chưa có phiên đăng nhập Cloud (vào tab Hồ sơ đăng nhập lại nếu đã hết hạn)';
     }
 
     if (online && hasCloudSession) {
@@ -191,6 +193,7 @@ class AiFoodPhotoService {
           final body = <String, dynamic>{
             'image_base64': b64,
             'mime_type': mimeType,
+            if (scanMode != 'food') 'scan_mode': scanMode,
           };
           if (cleanQuestion != null && cleanQuestion.isNotEmpty) {
             body['question'] = cleanQuestion;

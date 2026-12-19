@@ -1,6 +1,6 @@
-// HealthMate VKU Capstone — Supabase Edge Function: AI Food Photo Analyzer 3.0 (Multi-Dish Vision)
+// HealthMate VKU Capstone — Supabase Edge Function: AI Food Photo & Label Analyzer 3.1
 // Auto-routes by API key prefix stored in Supabase Secret `GEMINI_API_KEY`:
-//   - `sk-or-...` : OpenRouter Free Vision (Gemma 4 31B -> Gemma 4 26B -> Nemotron VL -> openrouter/free)
+//   - `sk-or-...` : OpenRouter Free Vision (multi-model fallback + per-model timeout)
 //   - `gsk_...`   : Groq Free Vision (Llama 4 Scout)
 //   - `AQ....`    : Google Vertex AI Express Mode (Gemini 2.5 Flash)
 //   - `AIza...`   : Google AI Studio (Gemini 2.5 Flash)
@@ -12,7 +12,26 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-function buildPrompt(question: string): string {
+function buildPrompt(question: string, scanMode: string): string {
+  if (scanMode === "label") {
+    return `Đọc chính xác bảng thành phần dinh dưỡng (Nutrition Facts / Thông tin dinh dưỡng) trên bao bì trong ảnh này.
+QUAN TRỌNG: Nếu ảnh KHÔNG có nhãn dinh dưỡng hay thực phẩm/đồ uống, trả về đúng JSON:
+{"error": "not_food", "detected_object": "Mô tả ngắn vật thể trong ảnh bằng tiếng Việt"}
+
+Nếu thấy bảng dinh dưỡng hoặc bao bì thực phẩm, trả về DUY NHẤT một JSON object hợp lệ (không markdown):
+{
+  "name": "Tên sản phẩm trên bao bì (hoặc Thực phẩm quét nhãn)",
+  "portion": "Khẩu phần ghi trên nhãn (vd: 100ml, 100g hoặc 1 hộp 180ml)",
+  "calories": 150,
+  "protein_g": 6.0,
+  "carbs_g": 18.0,
+  "fat_g": 5.0,
+  "confidence": 0.92,
+  "notes": "Đọc từ nhãn dinh dưỡng (quy đổi kJ sang kcal nếu nhãn chỉ ghi kJ)",
+  "answer": "Tóm tắt ngắn gọn thông số chính trên nhãn."
+}`;
+  }
+
   const questionBlock = question
     ? `\nNgười dùng hỏi thêm về ảnh này: "${question}"\nHãy trả lời trực tiếp câu hỏi này trong trường "answer" (2-3 câu ngắn gọn, thực tế bằng tiếng Việt).`
     : `\nTrường "answer" ghi 1-2 câu đánh giá ngắn gọn về cân đối dinh dưỡng của bữa ăn này.`;
@@ -94,6 +113,7 @@ Deno.serve(async (req: Request) => {
     const imageBase64 = String(body?.image_base64 ?? "").trim();
     const mimeType = String(body?.mime_type ?? "image/jpeg").trim();
     const question = String(body?.question ?? "").trim().slice(0, 300);
+    const scanMode = String(body?.scan_mode ?? "food").trim();
 
     if (!imageBase64 || imageBase64.length > 6_000_000) {
       return new Response(
@@ -102,7 +122,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const promptText = buildPrompt(question);
+    const promptText = buildPrompt(question, scanMode);
 
     // Route 1: OpenRouter (`sk-or-...`) or Groq (`gsk_...`) Vision
     if (apiKey.startsWith("sk-or-") || apiKey.startsWith("gsk_")) {
@@ -135,28 +155,35 @@ Deno.serve(async (req: Request) => {
 
       const modelCandidates = isOpenRouter
         ? [
-            "google/gemma-4-31b-it:free",
-            "google/gemma-4-26b-a4b-it:free",
-            "nvidia/nemotron-3.5-super-vl:free",
-            "openrouter/free",
+            { id: "google/gemma-4-31b-it:free", disableReasoning: true },
+            { id: "google/gemma-4-26b-a4b-it:free", disableReasoning: true },
+            { id: "google/gemma-3-27b-it:free", disableReasoning: false },
+            { id: "qwen/qwen2.5-vl-72b-instruct:free", disableReasoning: false },
+            { id: "meta-llama/llama-3.2-11b-vision-instruct:free", disableReasoning: false },
+            { id: "openrouter/free", disableReasoning: false },
           ]
         : [
-            Deno.env.get("GROQ_VISION_MODEL") ??
-              "meta-llama/llama-4-scout-17b-16e-instruct",
+            {
+              id: Deno.env.get("GROQ_VISION_MODEL") ??
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+              disableReasoning: false,
+            },
           ];
 
       let lastErr = "No vision model returned valid JSON";
       for (const candidate of modelCandidates) {
-        const reqBody = isOpenRouter
+        const reqBody: Record<string, unknown> = isOpenRouter
           ? {
-              model: candidate,
-              reasoning: { effort: "none", exclude: true },
+              model: candidate.id,
               temperature: 0.2,
-              max_tokens: 1500,
+              max_tokens: 1400,
               messages,
+              ...(candidate.disableReasoning
+                ? { reasoning: { effort: "none", exclude: true } }
+                : {}),
             }
           : {
-              model: candidate,
+              model: candidate.id,
               temperature: 0.2,
               max_tokens: 900,
               response_format: { type: "json_object" },
@@ -168,9 +195,10 @@ Deno.serve(async (req: Request) => {
             method: "POST",
             headers,
             body: JSON.stringify(reqBody),
+            signal: AbortSignal.timeout(12_000),
           });
           if (!aiRes.ok) {
-            lastErr = `${candidate}: HTTP ${aiRes.status} ${(await aiRes.text()).slice(0, 180)}`;
+            lastErr = `${candidate.id}: HTTP ${aiRes.status} ${(await aiRes.text()).slice(0, 180)}`;
             continue;
           }
           const payload = await aiRes.json();
@@ -183,13 +211,13 @@ Deno.serve(async (req: Request) => {
 
           if (parsed && (typeof parsed.name === "string" && parsed.name.trim().length > 0 || parsed.error === "not_food")) {
             return new Response(
-              JSON.stringify({ ...parsed, provider: "gemini_vision", model: payload?.model ?? candidate }),
+              JSON.stringify({ ...parsed, provider: "gemini_vision", model: payload?.model ?? candidate.id }),
               { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
             );
           }
-          lastErr = `${candidate}: empty/invalid JSON (finish=${payload?.choices?.[0]?.finish_reason ?? "?"})`;
+          lastErr = `${candidate.id}: empty/invalid JSON (finish=${payload?.choices?.[0]?.finish_reason ?? "?"})`;
         } catch (err) {
-          lastErr = `${candidate}: ${String(err)}`;
+          lastErr = `${candidate.id}: ${String(err)}`;
         }
       }
 
@@ -224,6 +252,7 @@ Deno.serve(async (req: Request) => {
           maxOutputTokens: 1200,
         },
       }),
+      signal: AbortSignal.timeout(20_000),
     });
 
     if (!aiRes.ok) {

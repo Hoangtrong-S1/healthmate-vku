@@ -19,11 +19,16 @@ class SyncStatusCard extends StatelessWidget {
     return BlocBuilder<SyncCubit, SyncState>(
       builder: (context, state) {
         final report = state.lastReport;
+        final sessionExpired =
+            !isGuest && AppConfig.hasSupabaseCredentials && !state.hasCloudSession;
         final String subtitle;
         if (!AppConfig.hasSupabaseCredentials || isGuest) {
           subtitle = isGuest
               ? 'Chế độ Khách Offline · Dữ liệu chỉ lưu cục bộ trên thiết bị'
               : 'Chế độ Offline cục bộ · ${state.pendingCount} mục đang chờ trong SQLite';
+        } else if (sessionExpired) {
+          subtitle =
+              'Phiên đăng nhập Cloud đã hết hạn · Hãy đăng xuất rồi đăng nhập lại để bật đồng bộ & AI Vision (${state.pendingCount} mục đang chờ)';
         } else if (report != null && report.failedCount > 0) {
           subtitle =
               'Lỗi đồng bộ ${report.failedCount} mục · Còn ${state.pendingCount} mục chờ thử lại';
@@ -41,8 +46,10 @@ class SyncStatusCard extends StatelessWidget {
               'Hàng đợi chờ đồng bộ lên Supabase: ${state.pendingCount} mục';
         }
 
-        final hasPendingOrError =
-            !isGuest && (state.pendingCount > 0 || (report?.failedCount ?? 0) > 0);
+        final hasPendingOrError = !isGuest &&
+            (sessionExpired ||
+                state.pendingCount > 0 ||
+                (report?.failedCount ?? 0) > 0);
 
         return Card(
           child: Padding(

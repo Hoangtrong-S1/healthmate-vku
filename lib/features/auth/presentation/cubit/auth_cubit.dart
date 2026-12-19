@@ -12,12 +12,14 @@ class AuthCubit extends Cubit<AuthState> {
     required ContinueGuestUseCase continueGuest,
     required UpdateProfileUseCase updateProfile,
     required SignOutUseCase signOut,
+    void Function(String? userId)? onSessionChanged,
   })  : _getCurrentProfile = getCurrentProfile,
         _signIn = signIn,
         _signUp = signUp,
         _continueGuest = continueGuest,
         _updateProfile = updateProfile,
         _signOut = signOut,
+        _onSessionChanged = onSessionChanged,
         super(const AuthInitial());
 
   final GetCurrentProfileUseCase _getCurrentProfile;
@@ -26,6 +28,7 @@ class AuthCubit extends Cubit<AuthState> {
   final ContinueGuestUseCase _continueGuest;
   final UpdateProfileUseCase _updateProfile;
   final SignOutUseCase _signOut;
+  final void Function(String? userId)? _onSessionChanged;
 
   UserProfile? get currentProfile {
     final s = state;
@@ -40,6 +43,7 @@ class AuthCubit extends Cubit<AuthState> {
     result.fold(
       (failure) => emit(AuthUnauthenticated(errorMessage: failure.message)),
       (profile) {
+        _onSessionChanged?.call(profile?.id);
         if (profile == null) {
           emit(const AuthUnauthenticated());
         } else if (!profile.onboardingCompleted) {
@@ -56,11 +60,14 @@ class AuthCubit extends Cubit<AuthState> {
     final result = await _signIn(SignInParams(email: email, password: password));
     result.fold(
       (failure) => emit(AuthUnauthenticated(errorMessage: failure.message)),
-      (profile) => emit(
-        profile.onboardingCompleted
-            ? AuthAuthenticated(profile)
-            : AuthNeedsOnboarding(profile),
-      ),
+      (profile) {
+        _onSessionChanged?.call(profile.id);
+        emit(
+          profile.onboardingCompleted
+              ? AuthAuthenticated(profile)
+              : AuthNeedsOnboarding(profile),
+        );
+      },
     );
   }
 
@@ -75,7 +82,10 @@ class AuthCubit extends Cubit<AuthState> {
     );
     result.fold(
       (failure) => emit(AuthUnauthenticated(errorMessage: failure.message)),
-      (profile) => emit(AuthNeedsOnboarding(profile)),
+      (profile) {
+        _onSessionChanged?.call(profile.id);
+        emit(AuthNeedsOnboarding(profile));
+      },
     );
   }
 
@@ -84,11 +94,14 @@ class AuthCubit extends Cubit<AuthState> {
     final result = await _continueGuest(fullName);
     result.fold(
       (failure) => emit(AuthUnauthenticated(errorMessage: failure.message)),
-      (profile) => emit(
-        profile.onboardingCompleted
-            ? AuthAuthenticated(profile)
-            : AuthNeedsOnboarding(profile),
-      ),
+      (profile) {
+        _onSessionChanged?.call(profile.id);
+        emit(
+          profile.onboardingCompleted
+              ? AuthAuthenticated(profile)
+              : AuthNeedsOnboarding(profile),
+        );
+      },
     );
   }
 
@@ -97,17 +110,21 @@ class AuthCubit extends Cubit<AuthState> {
     final result = await _updateProfile(updated);
     result.fold(
       (failure) => emit(AuthUnauthenticated(errorMessage: failure.message)),
-      (profile) => emit(
-        profile.onboardingCompleted
-            ? AuthAuthenticated(profile)
-            : AuthNeedsOnboarding(profile),
-      ),
+      (profile) {
+        _onSessionChanged?.call(profile.id);
+        emit(
+          profile.onboardingCompleted
+              ? AuthAuthenticated(profile)
+              : AuthNeedsOnboarding(profile),
+        );
+      },
     );
   }
 
   Future<void> signOut() async {
     emit(const AuthLoading());
     await _signOut(const NoParams());
+    _onSessionChanged?.call(null);
     emit(const AuthUnauthenticated());
   }
 }

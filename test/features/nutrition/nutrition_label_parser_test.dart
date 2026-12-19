@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:healthmate_vku/core/network/connectivity_service.dart';
 import 'package:healthmate_vku/features/ai_coach/data/repositories/ai_coach_repository_impl.dart';
 import 'package:healthmate_vku/features/ai_coach/domain/entities/coach_message.dart';
+import 'package:healthmate_vku/features/nutrition/data/datasources/mlkit_food_scanner_service.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/open_food_facts_datasource.dart';
 import 'package:healthmate_vku/features/nutrition/domain/services/nutrition_label_parser.dart';
 import 'package:http/http.dart' as http;
@@ -285,5 +286,39 @@ void main() {
     expect(msg.provider, 'on_device');
     expect(msg.text, contains('1200/2200 ml'));
     expect(msg.text, contains('bù mồ hôi'));
+  });
+
+  test('MlKitFoodScannerService validates GTIN checksum & extracts OCR barcode digits',
+      () {
+    expect(MlKitFoodScannerService.isValidGtinChecksum('8935217400058'), isTrue);
+    expect(MlKitFoodScannerService.isValidGtinChecksum('3017620422003'), isTrue);
+    expect(MlKitFoodScannerService.isValidGtinChecksum('8935217400059'), isFalse);
+    expect(MlKitFoodScannerService.isValidGtinChecksum('12345'), isFalse);
+
+    expect(
+      MlKitFoodScannerService.extractBarcodeFromOcrText(
+        'TH true MILK\n8 935217 400058\nHSD 12/2026',
+      ),
+      '8935217400058',
+    );
+    expect(
+      MlKitFoodScannerService.extractBarcodeFromOcrText('Hotline: 19001234'),
+      isNull,
+    );
+  });
+
+  test('OpenFoodFactsDataSource falls back to Vietnamese barcode catalog when offline/missing',
+      () async {
+    final ds = OpenFoodFactsDataSource(
+      client: MockClient((_) async => throw Exception('Offline')),
+    );
+
+    final milk = await ds.fetchByBarcode('8935217400058');
+    expect(milk, isNotNull);
+    expect(milk!.name, contains('TH true MILK'));
+    expect(milk.calories, 112);
+
+    final unknown = await ds.fetchByBarcode('9999999999999');
+    expect(unknown, isNull);
   });
 }

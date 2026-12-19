@@ -1,8 +1,8 @@
-// HealthMate VKU Capstone — Supabase Edge Function: AI Health & Fitness Coach Pro 3.0
+// HealthMate VKU Capstone — Supabase Edge Function: AI Health & Fitness Coach Pro 3.1
 // Supports Multimodal Chat (text + optional food/workout image), 12-turn context memory,
-// structured tool-calling actions (`[[ACTIONS:{...}]]`), and automatic retry on empty content.
+// structured tool-calling actions (`[[ACTIONS:{...}]]`), per-model timeouts, and multi-model retry.
 // Auto-routes by API key prefix stored in Supabase Secret `GEMINI_API_KEY`:
-//   - `sk-or-...` : OpenRouter Free (Gemma 4 31B -> Gemma 4 26B -> Llama 3.3 70B -> openrouter/free)
+//   - `sk-or-...` : OpenRouter Free (Gemma 4 -> Gemma 3 -> Llama 3.3 / Qwen VL -> openrouter/free)
 //   - `gsk_...`   : Groq Free (Llama 3.3 70B text / Llama 4 Scout vision)
 //   - `AQ....`    : Google Vertex AI Express Mode (Gemini 2.5 Flash)
 //   - `AIza...`   : Google AI Studio (Gemini 2.5 Flash)
@@ -137,35 +137,42 @@ Deno.serve(async (req: Request) => {
       const modelCandidates = isOpenRouter
         ? (hasImage
             ? [
-                "google/gemma-4-31b-it:free",
-                "google/gemma-4-26b-a4b-it:free",
-                "nvidia/nemotron-3.5-super-vl:free",
-                "openrouter/free",
+                { id: "google/gemma-4-31b-it:free", disableReasoning: true },
+                { id: "google/gemma-4-26b-a4b-it:free", disableReasoning: true },
+                { id: "google/gemma-3-27b-it:free", disableReasoning: false },
+                { id: "qwen/qwen2.5-vl-72b-instruct:free", disableReasoning: false },
+                { id: "openrouter/free", disableReasoning: false },
               ]
             : [
-                "google/gemma-4-31b-it:free",
-                "google/gemma-4-26b-a4b-it:free",
-                "meta-llama/llama-3.3-70b-instruct:free",
-                "openrouter/free",
+                { id: "google/gemma-4-31b-it:free", disableReasoning: true },
+                { id: "google/gemma-4-26b-a4b-it:free", disableReasoning: true },
+                { id: "google/gemma-3-27b-it:free", disableReasoning: false },
+                { id: "meta-llama/llama-3.3-70b-instruct:free", disableReasoning: false },
+                { id: "openrouter/free", disableReasoning: false },
               ])
         : [
-            hasImage
-              ? (Deno.env.get("GROQ_VISION_MODEL") ?? "meta-llama/llama-4-scout-17b-16e-instruct")
-              : (Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile"),
+            {
+              id: hasImage
+                ? (Deno.env.get("GROQ_VISION_MODEL") ?? "meta-llama/llama-4-scout-17b-16e-instruct")
+                : (Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile"),
+              disableReasoning: false,
+            },
           ];
 
       let lastErr = "No chat model returned content";
       for (const candidate of modelCandidates) {
-        const reqBody = isOpenRouter
+        const reqBody: Record<string, unknown> = isOpenRouter
           ? {
-              model: candidate,
-              reasoning: { effort: "none", exclude: true },
+              model: candidate.id,
               messages,
               temperature: 0.4,
-              max_tokens: 2000,
+              max_tokens: 1800,
+              ...(candidate.disableReasoning
+                ? { reasoning: { effort: "none", exclude: true } }
+                : {}),
             }
           : {
-              model: candidate,
+              model: candidate.id,
               messages,
               temperature: 0.4,
               max_tokens: 1400,
@@ -176,9 +183,10 @@ Deno.serve(async (req: Request) => {
             method: "POST",
             headers,
             body: JSON.stringify(reqBody),
+            signal: AbortSignal.timeout(12_000),
           });
           if (!aiRes.ok) {
-            lastErr = `${candidate}: HTTP ${aiRes.status} ${(await aiRes.text()).slice(0, 180)}`;
+            lastErr = `${candidate.id}: HTTP ${aiRes.status} ${(await aiRes.text()).slice(0, 180)}`;
             continue;
           }
           const payload = await aiRes.json();
@@ -186,13 +194,13 @@ Deno.serve(async (req: Request) => {
           const reply = (typeof msg?.content === "string" ? msg.content : "").trim();
           if (reply.length > 0) {
             return new Response(
-              JSON.stringify({ reply, provider: "gemini", mode, model: payload?.model ?? candidate }),
+              JSON.stringify({ reply, provider: "gemini", mode, model: payload?.model ?? candidate.id }),
               { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
             );
           }
-          lastErr = `${candidate}: empty completion (finish=${payload?.choices?.[0]?.finish_reason ?? "?"})`;
+          lastErr = `${candidate.id}: empty completion (finish=${payload?.choices?.[0]?.finish_reason ?? "?"})`;
         } catch (err) {
-          lastErr = `${candidate}: ${String(err)}`;
+          lastErr = `${candidate.id}: ${String(err)}`;
         }
       }
 
@@ -234,6 +242,7 @@ Deno.serve(async (req: Request) => {
         contents,
         generationConfig: { temperature: 0.4, maxOutputTokens: 1400 },
       }),
+      signal: AbortSignal.timeout(20_000),
     });
 
     if (!aiRes.ok) {

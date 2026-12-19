@@ -174,24 +174,45 @@ class NutritionCubit extends Cubit<NutritionState> {
   Future<void> scanBarcode({ImageSource source = ImageSource.camera}) async {
     emit(state.copyWith(isScanning: true, clearMessage: true));
     try {
-      final code = await _scanner.scanBarcodeFromImage(source: source);
+      final outcome = await _scanner.scanBarcodeOutcome(source: source);
+      if (outcome.cancelled) {
+        emit(state.copyWith(isScanning: false));
+        return;
+      }
+      final code = outcome.barcode;
       if (code == null) {
         emit(
           state.copyWith(
             isScanning: false,
-            message: 'Không phát hiện mã vạch trong ảnh.',
+            message:
+                'Không phát hiện mã vạch rõ nét trong ảnh. Hãy chụp gần, đủ sáng và thẳng hàng mã vạch nhé.',
           ),
         );
         return;
       }
       final res = await _repository.lookupBarcode(code);
       res.fold(
-        (f) => emit(state.copyWith(isScanning: false, message: f.message)),
+        (_) => emit(
+          state.copyWith(
+            isScanning: false,
+            scannedDraft: NutritionFacts(
+              name: 'Sản phẩm mã $code',
+              calories: 0,
+              proteinG: 0,
+              carbsG: 0,
+              fatG: 0,
+              source: 'barcode',
+              barcode: code,
+            ),
+            message:
+                'Đã đọc mã $code (chưa có trên Open Food Facts) — bạn nhập nhanh Calo từ bao bì nhé!',
+          ),
+        ),
         (facts) => emit(
           state.copyWith(
             isScanning: false,
             scannedDraft: facts,
-            message: 'Đã nhận diện mã vạch $code',
+            message: 'Đã nhận diện mã vạch $code: ${facts.name}',
           ),
         ),
       );
@@ -208,21 +229,58 @@ class NutritionCubit extends Cubit<NutritionState> {
   Future<void> scanLabelOcr({ImageSource source = ImageSource.camera}) async {
     emit(state.copyWith(isScanning: true, clearMessage: true));
     try {
-      final facts = await _scanner.scanNutritionLabel(source: source);
-      if (facts == null) {
+      final outcome = await _scanner.scanNutritionLabelOutcome(source: source);
+      if (outcome.cancelled) {
+        emit(state.copyWith(isScanning: false));
+        return;
+      }
+      if (outcome.facts != null) {
+        final facts = outcome.facts!;
         emit(
           state.copyWith(
             isScanning: false,
-            message: 'Không đọc được thông số dinh dưỡng từ ảnh nhãn.',
+            scannedDraft: facts,
+            message: 'OCR thành công: ${facts.calories} kcal',
           ),
         );
         return;
       }
+
+      // On-device OCR couldn't parse a complex/curved label -> fall back to Cloud Vision label reader.
+      final analyzer = _photoAnalyzer;
+      if (analyzer != null && outcome.imagePath != null) {
+        final aiResult = await analyzer.analyzeImagePath(
+          outcome.imagePath!,
+          fileName: outcome.fileName,
+          imageBytes: outcome.imageBytes,
+          scanMode: 'label',
+        );
+        if (aiResult.provider == 'gemini_vision' && !aiResult.isNotFood) {
+          final labelFacts = NutritionFacts(
+            name: aiResult.facts.name,
+            calories: aiResult.facts.calories,
+            proteinG: aiResult.facts.proteinG,
+            carbsG: aiResult.facts.carbsG,
+            fatG: aiResult.facts.fatG,
+            source: 'ocr',
+          );
+          emit(
+            state.copyWith(
+              isScanning: false,
+              scannedDraft: labelFacts,
+              message:
+                  'AI đọc nhãn thành công: ${labelFacts.name} · ${labelFacts.calories} kcal',
+            ),
+          );
+          return;
+        }
+      }
+
       emit(
         state.copyWith(
           isScanning: false,
-          scannedDraft: facts,
-          message: 'OCR thành công: ${facts.calories} kcal',
+          message:
+              'Không đọc được thông số dinh dưỡng từ ảnh nhãn. Hãy chụp cận cảnh rõ bảng "Thông tin dinh dưỡng / Nutrition Facts".',
         ),
       );
     } catch (e) {

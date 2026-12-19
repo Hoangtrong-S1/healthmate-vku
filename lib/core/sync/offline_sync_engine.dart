@@ -142,6 +142,8 @@ class OfflineSyncEngine {
   StreamSubscription<bool>? _connectivitySub;
   bool _syncing = false;
 
+  bool get hasCloudSession => _transport.isReady;
+
   void startListening({void Function(SyncReport report)? onSynced}) {
     _connectivitySub?.cancel();
     _connectivitySub = _connectivity.onStatusChanged.listen((online) async {
