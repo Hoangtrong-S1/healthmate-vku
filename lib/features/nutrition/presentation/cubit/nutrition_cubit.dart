@@ -224,17 +224,57 @@ class NutritionCubit extends Cubit<NutritionState> {
         return;
       }
       final code = outcome.barcode;
-      if (code == null) {
-        emit(
-          state.copyWith(
-            isScanning: false,
-            message:
-                'Không phát hiện mã vạch rõ nét trong ảnh. Hãy chụp gần, đủ sáng và thẳng hàng mã vạch nhé.',
-          ),
-        );
+      if (code != null && code.isNotEmpty) {
+        await lookupBarcodeCode(code);
         return;
       }
-      await lookupBarcodeCode(code);
+
+      // On Windows/Web (or when ML Kit couldn't read a blurry barcode),
+      // use Cloud Vision to read the barcode digits or product directly from the photo.
+      final analyzer = _photoAnalyzer;
+      if (analyzer != null && outcome.imagePath != null) {
+        final aiResult = await analyzer.analyzeImagePath(
+          outcome.imagePath!,
+          fileName: outcome.fileName,
+          imageBytes: outcome.imageBytes,
+          scanMode: 'barcode',
+        );
+        if (aiResult.provider == 'gemini_vision' && !aiResult.isNotFood) {
+          final aiBarcode = aiResult.facts.barcode;
+          if (aiBarcode != null && aiBarcode.length >= 8) {
+            final res = await _repository.lookupBarcode(aiBarcode);
+            final found = res.fold((_) => null, (f) => f);
+            if (found != null) {
+              emit(
+                state.copyWith(
+                  isScanning: false,
+                  scannedDraft: found,
+                  message: 'Đã nhận diện mã vạch $aiBarcode: ${found.name}',
+                ),
+              );
+              return;
+            }
+          }
+          emit(
+            state.copyWith(
+              isScanning: false,
+              scannedDraft: aiResult.facts,
+              message: aiBarcode != null && aiBarcode.isNotEmpty
+                  ? 'AI đọc mã vạch $aiBarcode: ${aiResult.facts.name}'
+                  : 'AI nhận diện sản phẩm: ${aiResult.facts.name}',
+            ),
+          );
+          return;
+        }
+      }
+
+      emit(
+        state.copyWith(
+          isScanning: false,
+          message:
+              'Không phát hiện mã vạch rõ nét trong ảnh. Hãy chụp gần, đủ sáng và thẳng hàng mã vạch nhé.',
+        ),
+      );
     } catch (e) {
       emit(
         state.copyWith(

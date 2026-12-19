@@ -13,6 +13,27 @@ const corsHeaders = {
 };
 
 function buildPrompt(question: string, scanMode: string): string {
+  if (scanMode === "barcode") {
+    return `Đọc chính xác mã vạch sản phẩm (dãy số EAN-13 / EAN-8 / UPC in dưới vạch) và nhận diện tên sản phẩm thực phẩm/đồ uống trong ảnh này.
+QUAN TRỌNG: Nếu ảnh KHÔNG có mã vạch và cũng KHÔNG có sản phẩm thực phẩm/đồ uống nào, trả về đúng JSON:
+{"error": "not_food", "detected_object": "Mô tả ngắn vật thể trong ảnh bằng tiếng Việt"}
+
+Nếu thấy mã vạch hoặc sản phẩm thực phẩm/đồ uống, trả về DUY NHẤT một JSON object hợp lệ (không markdown):
+{
+  "barcode": "8935217400058",
+  "name": "Tên sản phẩm trên bao bì (hoặc Sản phẩm mã 8935217400058)",
+  "portion": "1 khẩu phần tiêu chuẩn",
+  "calories": 150,
+  "protein_g": 5.0,
+  "carbs_g": 18.0,
+  "fat_g": 5.0,
+  "confidence": 0.9,
+  "notes": "Đọc từ ảnh mã vạch/bao bì",
+  "answer": "Tóm tắt ngắn gọn sản phẩm nhận diện được."
+}
+Nếu chỉ thấy mã vạch mà không thấy tên sản phẩm, vẫn ghi chính xác dãy số vào trường "barcode" và đặt "name" là "Sản phẩm mã <số>".`;
+  }
+
   if (scanMode === "label") {
     return `Đọc chính xác bảng thành phần dinh dưỡng (Nutrition Facts / Thông tin dinh dưỡng) trên bao bì trong ảnh này.
 QUAN TRỌNG: Nếu ảnh KHÔNG có nhãn dinh dưỡng hay thực phẩm/đồ uống, trả về đúng JSON:

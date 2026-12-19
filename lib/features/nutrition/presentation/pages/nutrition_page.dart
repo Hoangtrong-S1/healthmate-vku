@@ -6,7 +6,6 @@ import 'package:healthmate_vku/features/auth/domain/entities/user_profile.dart';
 import 'package:healthmate_vku/features/auth/presentation/cubit/auth_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_cubit.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/widgets/weekly_bar_chart.dart';
-import 'package:healthmate_vku/features/nutrition/data/datasources/platform_mlkit.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_state.dart';
@@ -300,18 +299,14 @@ class _NutritionPageState extends State<NutritionPage> {
                       child: _ActionButton(
                         icon: Icons.qr_code_scanner_rounded,
                         label: 'Mã vạch',
-                        onTap: () {
-                          if (!isMobileMlKitSupported) {
-                            _showDesktopBarcodeDialog(context);
-                          } else {
-                            _pickSourceAndRun(
-                              context,
-                              (src) => context
-                                  .read<NutritionCubit>()
-                                  .scanBarcode(source: src),
-                            );
-                          }
-                        },
+                        onTap: () => _pickSourceAndRun(
+                          context,
+                          (src) => context
+                              .read<NutritionCubit>()
+                              .scanBarcode(source: src),
+                          onManualBarcode: () =>
+                              _showDesktopBarcodeDialog(context),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -369,8 +364,9 @@ class _NutritionPageState extends State<NutritionPage> {
 
   Future<void> _pickSourceAndRun(
     BuildContext context,
-    ValueChanged<ImageSource> action,
-  ) async {
+    ValueChanged<ImageSource> action, {
+    VoidCallback? onManualBarcode,
+  }) async {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -378,26 +374,31 @@ class _NutritionPageState extends State<NutritionPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isMobileMlKitSupported)
-              ListTile(
-                leading: const Icon(Icons.camera_alt_outlined),
-                title: const Text('Chụp ảnh trực tiếp (Camera)'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  action(ImageSource.camera);
-                },
-              ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Chụp ảnh trực tiếp (Camera)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                action(ImageSource.camera);
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: const Text('Chọn ảnh từ thư viện'),
-              subtitle: !isMobileMlKitSupported
-                  ? const Text('Chọn ảnh có sẵn từ máy tính (Windows/Web)')
-                  : null,
               onTap: () {
                 Navigator.pop(ctx);
                 action(ImageSource.gallery);
               },
             ),
+            if (onManualBarcode != null)
+              ListTile(
+                leading: const Icon(Icons.keyboard_alt_outlined),
+                title: const Text('Nhập số mã vạch thủ công'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onManualBarcode();
+                },
+              ),
           ],
         ),
       ),

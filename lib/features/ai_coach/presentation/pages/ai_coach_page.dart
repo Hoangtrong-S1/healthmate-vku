@@ -15,7 +15,6 @@ import 'package:healthmate_vku/features/health_tracking/presentation/cubit/healt
 import 'package:healthmate_vku/features/health_tracking/presentation/cubit/health_state.dart';
 import 'package:healthmate_vku/features/health_tracking/presentation/pages/app_shell_page.dart';
 import 'package:healthmate_vku/features/nutrition/data/datasources/ai_food_photo_service.dart';
-import 'package:healthmate_vku/features/nutrition/data/datasources/platform_mlkit.dart';
 import 'package:healthmate_vku/features/nutrition/domain/catalog/vietnamese_food_catalog.dart';
 import 'package:healthmate_vku/features/nutrition/domain/entities/meal_log.dart';
 import 'package:healthmate_vku/features/nutrition/presentation/cubit/nutrition_cubit.dart';
@@ -216,9 +215,7 @@ class _AiCoachPageState extends State<AiCoachPage> {
     final snapshot = _buildRichSnapshot(healthState, nutritionState);
     if (snapshot == null) return;
 
-    final ImageSource? source = !isMobileMlKitSupported
-        ? ImageSource.gallery
-        : await showModalBottomSheet<ImageSource>(
+    final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(

@@ -28,11 +28,14 @@ class _CubitRefreshListenable extends ChangeNotifier {
   }
 }
 
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+
 GoRouter createAppRouter({
   required AuthCubit authCubit,
   required Widget Function() homeBuilder,
 }) {
   return GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: AppRoutes.home,
     refreshListenable: _CubitRefreshListenable(authCubit.stream),
     redirect: (context, state) {

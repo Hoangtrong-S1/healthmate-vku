@@ -7,10 +7,16 @@ class BarcodeScanOutcome {
   const BarcodeScanOutcome({
     this.cancelled = false,
     this.barcode,
+    this.imagePath,
+    this.fileName,
+    this.imageBytes,
   });
 
   final bool cancelled;
   final String? barcode;
+  final String? imagePath;
+  final String? fileName;
+  final List<int>? imageBytes;
 }
 
 class LabelScanOutcome {
@@ -29,7 +35,8 @@ class LabelScanOutcome {
   final List<int>? imageBytes;
 }
 
-/// On-device AI scanner powered by Google ML Kit (Barcode Scanning & Text OCR).
+/// Cross-platform scanner powered by Google ML Kit on Android/iOS and
+/// webcam/gallery + Cloud Vision fallback on Windows/Desktop/Web.
 class MlKitFoodScannerService {
   MlKitFoodScannerService({ImagePicker? picker})
       : _picker = picker ?? ImagePicker();
@@ -81,32 +88,43 @@ class MlKitFoodScannerService {
   Future<BarcodeScanOutcome> scanBarcodeOutcome({
     ImageSource source = ImageSource.camera,
   }) async {
-    if (!isMobileMlKitSupported) {
-      throw UnsupportedError(
-        'Quét mã vạch ML Kit chạy trên Android/iOS. Trên Web/Windows hãy dùng "Kho món Việt", "AI Vision" hoặc "Thêm tay".',
-      );
-    }
     // Keep full image clarity (no JPEG recompression) so thin barcode bars stay sharp.
     final file = await _picker.pickImage(source: source);
     if (file == null) return const BarcodeScanOutcome(cancelled: true);
 
-    final directCode = await scanBarcodeAtPath(file.path);
-    if (directCode != null && directCode.isNotEmpty) {
-      return BarcodeScanOutcome(barcode: directCode);
+    if (isMobileMlKitSupported) {
+      final directCode = await scanBarcodeAtPath(file.path);
+      if (directCode != null && directCode.isNotEmpty) {
+        return BarcodeScanOutcome(
+          barcode: directCode,
+          imagePath: file.path,
+          fileName: file.name,
+        );
+      }
+
+      // Fallback on mobile: read the GTIN digits printed right below the bars via OCR.
+      try {
+        final ocrText = await recognizeTextAtPath(file.path);
+        if (ocrText != null && ocrText.isNotEmpty) {
+          final fromDigits = extractBarcodeFromOcrText(ocrText);
+          if (fromDigits != null) {
+            return BarcodeScanOutcome(
+              barcode: fromDigits,
+              imagePath: file.path,
+              fileName: file.name,
+            );
+          }
+        }
+      } catch (_) {}
     }
 
-    // Fallback: read the GTIN digits printed right below the barcode bars via OCR.
-    try {
-      final ocrText = await recognizeTextAtPath(file.path);
-      if (ocrText != null && ocrText.isNotEmpty) {
-        final fromDigits = extractBarcodeFromOcrText(ocrText);
-        if (fromDigits != null) {
-          return BarcodeScanOutcome(barcode: fromDigits);
-        }
-      }
-    } catch (_) {}
-
-    return const BarcodeScanOutcome();
+    // Return picked/webcam image bytes so caller can fall back to Cloud AI barcode reader.
+    final bytes = await file.readAsBytes();
+    return BarcodeScanOutcome(
+      imagePath: file.path,
+      fileName: file.name,
+      imageBytes: bytes,
+    );
   }
 
   Future<String?> scanBarcodeFromImage({
@@ -119,11 +137,7 @@ class MlKitFoodScannerService {
   Future<LabelScanOutcome> scanNutritionLabelOutcome({
     ImageSource source = ImageSource.camera,
   }) async {
-    final effectiveSource =
-        (!isMobileMlKitSupported && source == ImageSource.camera)
-            ? ImageSource.gallery
-            : source;
-    final file = await _picker.pickImage(source: effectiveSource, maxWidth: 1600);
+    final file = await _picker.pickImage(source: source, maxWidth: 1600);
     if (file == null) return const LabelScanOutcome(cancelled: true);
 
     if (isMobileMlKitSupported) {
@@ -141,7 +155,7 @@ class MlKitFoodScannerService {
     }
 
     // On Desktop/Web (or when on-device OCR couldn't parse a complex label),
-    // return picked image bytes so caller can use Cloud AI Vision label reader.
+    // return picked/webcam image bytes so caller can use Cloud AI Vision label reader.
     final bytes = await file.readAsBytes();
     return LabelScanOutcome(
       imagePath: file.path,

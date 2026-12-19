@@ -114,12 +114,8 @@ class AiFoodPhotoService {
   Future<PickedFoodPhoto?> pickPhoto({
     ImageSource source = ImageSource.camera,
   }) async {
-    final effectiveSource =
-        (!isMobileMlKitSupported && source == ImageSource.camera)
-            ? ImageSource.gallery
-            : source;
     final file = await _picker.pickImage(
-      source: effectiveSource,
+      source: source,
       maxWidth: 1024,
       imageQuality: 80,
     );
@@ -261,6 +257,9 @@ class AiFoodPhotoService {
             }
           }
 
+          final rawBarcode = (data['barcode'] as String?)
+              ?.replaceAll(RegExp(r'[^0-9]'), '')
+              .trim();
           return FoodPhotoAnalysisResult(
             facts: NutritionFacts(
               name: (data['name'] as String).trim(),
@@ -268,7 +267,12 @@ class AiFoodPhotoService {
               proteinG: _round1(rawProtein.clamp(0, 500)),
               carbsG: _round1(rawCarbs.clamp(0, 1000)),
               fatG: _round1(rawFat.clamp(0, 500)),
-              source: 'ai',
+              source: scanMode == 'barcode'
+                  ? 'barcode'
+                  : (scanMode == 'label' ? 'ocr' : 'ai'),
+              barcode: (rawBarcode != null && rawBarcode.isNotEmpty)
+                  ? rawBarcode
+                  : null,
             ),
             provider: 'gemini_vision',
             portionHint: data['portion'] as String?,

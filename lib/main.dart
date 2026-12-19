@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:healthmate_vku/core/camera/windows_camera_delegate.dart';
 import 'package:healthmate_vku/core/config/app_config.dart';
 import 'package:healthmate_vku/core/di/service_locator.dart';
 import 'package:healthmate_vku/core/router/app_router.dart';
@@ -20,6 +21,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerWindowsCameraDelegate();
   await AppConfig.load();
 
   SupabaseClient? supabaseClient;
