@@ -219,7 +219,18 @@ Deno.serve(async (req: Request) => {
             signal: AbortSignal.timeout(12_000),
           });
           if (!aiRes.ok) {
-            lastErr = `${candidate.id}: HTTP ${aiRes.status} ${(await aiRes.text()).slice(0, 180)}`;
+            const errBody = (await aiRes.text()).slice(0, 220);
+            lastErr = `${candidate.id}: HTTP ${aiRes.status} ${errBody}`;
+            console.error("[analyze-food] candidate failed:", lastErr);
+            if (aiRes.status === 429 && errBody.includes("free-models-per-day")) {
+              return new Response(
+                JSON.stringify({
+                  error: "rate_limited",
+                  detail: "OpenRouter Free đã hết hạn mức ngày (50 lượt/ngày).",
+                }),
+                { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+              );
+            }
             continue;
           }
           const payload = await aiRes.json();

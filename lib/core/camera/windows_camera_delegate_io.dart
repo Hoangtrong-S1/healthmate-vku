@@ -29,28 +29,23 @@ class _WindowsWebcamCameraDelegate extends ImagePickerCameraDelegate {
     if (_busy) return null;
     _busy = true;
     try {
-      final ctx = rootNavigatorKey.currentContext;
-      if (ctx != null && ctx.mounted) {
-        return await showDialog<XFile?>(
-          context: ctx,
-          barrierDismissible: false,
-          builder: (_) => const _WindowsWebcamDialog(),
-        );
+      final nav = rootNavigatorKey.currentState;
+      final overlayCtx = nav?.overlay?.context;
+      if (nav == null || overlayCtx == null) {
+        return null;
       }
 
-      // Headless fallback if no navigator context is mounted yet.
-      final cameras = await CameraPlatform.instance.availableCameras();
-      if (cameras.isEmpty) return null;
-      final cameraId = await CameraPlatform.instance.createCameraWithSettings(
-        cameras.first,
-        const MediaSettings(resolutionPreset: ResolutionPreset.high),
+      // Let any closing modal bottom sheet finish its current frame cleanly.
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (!overlayCtx.mounted) return null;
+
+      return await nav.push<XFile?>(
+        DialogRoute<XFile?>(
+          context: overlayCtx,
+          barrierDismissible: false,
+          builder: (_) => const _WindowsWebcamDialog(),
+        ),
       );
-      try {
-        await CameraPlatform.instance.initializeCamera(cameraId);
-        return await CameraPlatform.instance.takePicture(cameraId);
-      } finally {
-        await CameraPlatform.instance.dispose(cameraId);
-      }
     } finally {
       _busy = false;
     }
@@ -91,7 +86,9 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
 
   Future<void> _bootCameras() async {
     try {
-      final cams = await CameraPlatform.instance.availableCameras();
+      final cams = await CameraPlatform.instance
+          .availableCameras()
+          .timeout(const Duration(seconds: 6));
       if (!mounted) return;
       if (cams.isEmpty) {
         setState(() {
@@ -103,6 +100,13 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
       }
       _cameras = cams;
       await _openCamera(0);
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        _initializing = false;
+        _error =
+            'Camera phản hồi quá lâu. Kiểm tra quyền Camera trong Windows Settings (Privacy & security -> Camera) hoặc tắt ứng dụng khác đang dùng webcam.';
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -121,7 +125,9 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
       final id = _cameraId;
       _cameraId = -1;
       try {
-        await CameraPlatform.instance.dispose(id);
+        await CameraPlatform.instance
+            .dispose(id)
+            .timeout(const Duration(seconds: 3));
       } catch (_) {}
     }
   }
@@ -134,13 +140,15 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
     await _disposeCurrentCamera();
     try {
       final cam = _cameras[index];
-      final id = await CameraPlatform.instance.createCameraWithSettings(
-        cam,
-        const MediaSettings(
-          resolutionPreset: ResolutionPreset.high,
-          enableAudio: false,
-        ),
-      );
+      final id = await CameraPlatform.instance
+          .createCameraWithSettings(
+            cam,
+            const MediaSettings(
+              resolutionPreset: ResolutionPreset.medium,
+              enableAudio: false,
+            ),
+          )
+          .timeout(const Duration(seconds: 6));
       if (!mounted) {
         await CameraPlatform.instance.dispose(id);
         return;
@@ -161,6 +169,7 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
         }
       });
       _errSub = CameraPlatform.instance.onCameraError(id).listen((ev) {
+        if (!initCompleter.isCompleted) initCompleter.complete();
         if (mounted) {
           setState(() {
             _error = 'Lỗi camera: ${ev.description}';
@@ -169,15 +178,26 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
         }
       });
 
-      await CameraPlatform.instance.initializeCamera(id);
+      await CameraPlatform.instance
+          .initializeCamera(id)
+          .timeout(const Duration(seconds: 8));
       await initCompleter.future.timeout(
-        const Duration(seconds: 5),
+        const Duration(seconds: 4),
         onTimeout: () {},
       );
       if (mounted && _initializing) {
         setState(() => _initializing = false);
       }
+    } on TimeoutException {
+      await _disposeCurrentCamera();
+      if (!mounted) return;
+      setState(() {
+        _initializing = false;
+        _error =
+            'Khởi tạo webcam quá thời gian. Hãy kiểm tra quyền truy cập Camera của Windows (Settings -> Privacy & security -> Camera -> Let desktop apps access your camera).';
+      });
     } catch (e) {
+      await _disposeCurrentCamera();
       if (!mounted) return;
       setState(() {
         _initializing = false;
@@ -190,7 +210,9 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
     if (_capturing || _initializing || _cameraId < 0) return;
     setState(() => _capturing = true);
     try {
-      final file = await CameraPlatform.instance.takePicture(_cameraId);
+      final file = await CameraPlatform.instance
+          .takePicture(_cameraId)
+          .timeout(const Duration(seconds: 8));
       await _disposeCurrentCamera();
       if (mounted) {
         Navigator.of(context).pop(file);
@@ -244,7 +266,8 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
                       tooltip: 'Đổi camera',
                       onPressed: _initializing || _capturing
                           ? null
-                          : () => _openCamera((_selectedIdx + 1) % _cameras.length),
+                          : () =>
+                              _openCamera((_selectedIdx + 1) % _cameras.length),
                       icon: const Icon(Icons.cameraswitch_rounded),
                     ),
                   IconButton(
@@ -280,6 +303,12 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
                                 _error!,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(color: Colors.white),
+                              ),
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: _bootCameras,
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('Thử mở lại Camera'),
                               ),
                             ],
                           ),
@@ -322,10 +351,9 @@ class _WindowsWebcamDialogState extends State<_WindowsWebcamDialog> {
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
-                    onPressed:
-                        (_error != null || _initializing || _capturing)
-                            ? null
-                            : _capture,
+                    onPressed: (_error != null || _initializing || _capturing)
+                        ? null
+                        : _capture,
                     icon: _capturing
                         ? const SizedBox(
                             width: 16,

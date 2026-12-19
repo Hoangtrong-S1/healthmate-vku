@@ -367,7 +367,7 @@ class _NutritionPageState extends State<NutritionPage> {
     ValueChanged<ImageSource> action, {
     VoidCallback? onManualBarcode,
   }) async {
-    await showModalBottomSheet<void>(
+    final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -377,32 +377,31 @@ class _NutritionPageState extends State<NutritionPage> {
             ListTile(
               leading: const Icon(Icons.camera_alt_outlined),
               title: const Text('Chụp ảnh trực tiếp (Camera)'),
-              onTap: () {
-                Navigator.pop(ctx);
-                action(ImageSource.camera);
-              },
+              onTap: () => Navigator.pop(ctx, 'camera'),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: const Text('Chọn ảnh từ thư viện'),
-              onTap: () {
-                Navigator.pop(ctx);
-                action(ImageSource.gallery);
-              },
+              onTap: () => Navigator.pop(ctx, 'gallery'),
             ),
             if (onManualBarcode != null)
               ListTile(
                 leading: const Icon(Icons.keyboard_alt_outlined),
                 title: const Text('Nhập số mã vạch thủ công'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  onManualBarcode();
-                },
+                onTap: () => Navigator.pop(ctx, 'manual'),
               ),
           ],
         ),
       ),
     );
+    if (!mounted || choice == null) return;
+    if (choice == 'camera') {
+      action(ImageSource.camera);
+    } else if (choice == 'gallery') {
+      action(ImageSource.gallery);
+    } else if (choice == 'manual') {
+      onManualBarcode?.call();
+    }
   }
 
   Future<void> _showDesktopBarcodeDialog(BuildContext context) async {
