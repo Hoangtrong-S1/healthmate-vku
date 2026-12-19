@@ -138,16 +138,17 @@ Deno.serve(async (req: Request) => {
         ? (hasImage
             ? [
                 { id: "google/gemma-4-31b-it:free", disableReasoning: true },
+                { id: "nvidia/nemotron-3.5-super-vl:free", disableReasoning: false },
                 { id: "google/gemma-4-26b-a4b-it:free", disableReasoning: true },
-                { id: "google/gemma-3-27b-it:free", disableReasoning: false },
-                { id: "qwen/qwen2.5-vl-72b-instruct:free", disableReasoning: false },
+                { id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", disableReasoning: false },
                 { id: "openrouter/free", disableReasoning: false },
               ]
             : [
+                { id: "z-ai/glm-5.3:free", disableReasoning: false },
+                { id: "nvidia/nemotron-3.5-lightning:free", disableReasoning: false },
                 { id: "google/gemma-4-31b-it:free", disableReasoning: true },
                 { id: "google/gemma-4-26b-a4b-it:free", disableReasoning: true },
-                { id: "google/gemma-3-27b-it:free", disableReasoning: false },
-                { id: "meta-llama/llama-3.3-70b-instruct:free", disableReasoning: false },
+                { id: "prime-intellect/intellect-4:free", disableReasoning: false },
                 { id: "openrouter/free", disableReasoning: false },
               ])
         : [
